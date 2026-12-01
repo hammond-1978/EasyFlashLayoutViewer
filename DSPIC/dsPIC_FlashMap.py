@@ -30,6 +30,17 @@ Una regola vale se tutte le sue chiavi trovano corrispondenza; vince la prima re
 Per risolvere le cartelle _ext/<n> che MPLAB X usa per gli oggetti, lo script cerca
 nbproject/configurations.xml risalendo dalla cartella del .map.
 
+Confronto tra due build (versioni successive, oppure la stessa applicazione per un micro
+con meno flash):
+
+    python flashmap.py --diff vecchia/fw.map nuova/fw.map      # oppure le due cartelle .X
+
+Produce una pagina HTML (VECCHIA_vs_NUOVA.html) che confronta le due build per macro-gruppo,
+categoria, modulo, sezione, origine, cartella e regione: dimensioni, differenza, indirizzi e
+stato della posizione (stesso indirizzo, traslato perché spinto da altri, riallocato), con le
+due mappe affiancate. I moduli con nome di oggetto temporaneo (ccXXXXXX.o) o rinominati
+vengono abbinati confrontando i loro simboli.
+
 Cosa usa di ciascun file:
     .map  (obbligatorio)  regioni di memoria, sezioni di output, sezioni di input
                           con il modulo (.o / libreria) di provenienza, opzioni del linker
@@ -61,7 +72,7 @@ import struct
 import sys
 import xml.etree.ElementTree as ET
 
-VERSION = "1.6"
+VERSION = "1.7"
 LANGS = ("it", "en", "de")
 LANG = "it"             # lingua dei messaggi a terminale (impostata da --lang)
 
@@ -265,6 +276,41 @@ MSG = {
         "Gruppierungsregeln aus {path}: {n} Regeln, {hit} Blöcke zugeordnet, {miss} unter 'Sonstiges'."),
     "e_rules": ("File delle regole {path}: {err}", "Rules file {path}: {err}", "Regeldatei {path}: {err}"),
     "c_macro": ("Macro-gruppi", "Macro groups", "Makrogruppen"),
+
+    # confronto
+    "st_new": ("nuovo", "new", "neu"),
+    "st_gone": ("rimosso", "removed", "entfernt"),
+    "st_grow": ("cresciuto", "grown", "gewachsen"),
+    "st_shrink": ("ridotto", "shrunk", "geschrumpft"),
+    "st_same": ("invariato", "unchanged", "unverändert"),
+    "pos_same": ("stesso indirizzo", "same address", "gleiche Adresse"),
+    "pos_shift": ("traslato", "shifted", "verschoben"),
+    "pos_moved": ("riallocato", "relocated", "umplatziert"),
+    "c_cmp_title": ("Confronto  {a}  ->  {b}", "Comparison  {a}  ->  {b}", "Vergleich  {a}  ->  {b}"),
+    "c_old": ("vecchia", "old", "alt"),
+    "c_new": ("nuova", "new", "neu"),
+    "c_maxfree": ("Buco più grande", "Largest hole", "Größte Lücke"),
+    "c_cmp_mods": ("Moduli con le variazioni maggiori", "Modules with the largest changes", "Module mit den größten Änderungen"),
+    "c_cmp_none": ("Nessun modulo è cambiato di dimensione o posizione.", "No module changed size or position.",
+                   "Kein Modul hat Größe oder Position geändert."),
+    "c_cmp_summary": (
+        "Moduli: {new} nuovi, {gone} rimossi, {grow} cresciuti, {shrink} ridotti, {same} invariati. Posizione: {moved} riallocati, {shift} traslati, {psame} allo stesso indirizzo.",
+        "Modules: {new} new, {gone} removed, {grow} grown, {shrink} shrunk, {same} unchanged. Position: {moved} relocated, {shift} shifted, {psame} at the same address.",
+        "Module: {new} neu, {gone} entfernt, {grow} gewachsen, {shrink} geschrumpft, {same} unverändert. Position: {moved} umplatziert, {shift} verschoben, {psame} an gleicher Adresse."),
+    "c_cmp_report": ("Confronto HTML: {path}", "HTML comparison: {path}", "HTML-Vergleich: {path}"),
+    "d_cmp_sym": (
+        "{n} moduli abbinati confrontando i simboli, perché il nome dell'oggetto è temporaneo o cambiato: {list}.",
+        "{n} modules matched by comparing their symbols, because the object name is temporary or changed: {list}.",
+        "{n} Module über ihre Symbole zugeordnet, weil der Objektname temporär ist oder sich geändert hat: {list}."),
+    "d_cmp_unmatched": (
+        "{a} moduli si trovano solo nella build vecchia e {b} solo nella nuova.",
+        "{a} modules exist only in the old build and {b} only in the new one.",
+        "{a} Module gibt es nur im alten Build und {b} nur im neuen."),
+    "d_cmp_device": (
+        "Le due build sono per micro diversi: {a} ({fa} byte di flash) e {b} ({fb} byte di flash).",
+        "The two builds target different devices: {a} ({fa} bytes of flash) and {b} ({fb} bytes of flash).",
+        "Die beiden Builds sind für verschiedene Bauteile: {a} ({fa} Byte Flash) und {b} ({fb} Byte Flash)."),
+    "e_diff_map": ("In '{path}' non trovo un file .map.", "No .map file found in '{path}'.", "In '{path}' wurde keine .map-Datei gefunden."),
 
     # --explain
     "x_title": ("Dettaglio del modulo: {name}", "Module detail: {name}", "Moduldetail: {name}"),
@@ -1578,6 +1624,251 @@ def collect(M, leaf_id, gap_id=None):
     return acc
 
 
+# ----------------------------------------------------------------------------
+# Confronto tra due build
+# ----------------------------------------------------------------------------
+COMPARE_LEVELS = ("macro", "cat", "module", "section", "origin", "folder", "region")
+RE_TEMP_OBJ = re.compile(r"^cc[0-9a-z]{6}(?:\.[0-9a-f]+)?\.o(?:bj)?$", re.I)
+RE_SYM_SUFFIX = re.compile(r"\.\d+$")
+
+
+def _module_keys(M):
+    base_count = collections.Counter(os.path.basename(m["full"]).lower() for m in M["mods"] if m["kind"] == "app")
+    keys = {}
+    for m in M["mods"]:
+        if m["kind"] == "lib":
+            k = "lib:" + m["name"].lower()
+        elif m["kind"] == "linker":
+            k = "lnk:" + m["name"].lower()
+        else:
+            base = os.path.basename(m["full"]).lower()
+            if RE_TEMP_OBJ.match(base):
+                k = None                         # nome temporaneo: abbinamento per simboli
+            elif base_count[base] > 1:
+                k = "app:" + m.get("src", base).lower()
+            else:
+                k = "app:" + base
+        keys[m["idx"]] = k
+    return keys
+
+
+def _module_symbols(M):
+    out = collections.defaultdict(set)
+    for sym in M["symbols"]:
+        out[sym["mod"]].add(RE_SYM_SUFFIX.sub("", sym["name"]))
+    return out
+
+
+def match_modules(MA, MB, agg_a, agg_b):
+    """Coppie (modulo vecchio, modulo nuovo, come): prima per nome, poi per somiglianza dei simboli."""
+    ka, kb = _module_keys(MA), _module_keys(MB)
+    by_key_b = {}
+    for mi in agg_b:
+        if kb[mi]:
+            by_key_b.setdefault(kb[mi], mi)
+    pairs, used_b, left_a = [], set(), []
+    for mi in agg_a:
+        b = by_key_b.get(ka[mi]) if ka[mi] else None
+        if b is not None and b not in used_b:
+            pairs.append((mi, b, "name"))
+            used_b.add(b)
+        else:
+            left_a.append(mi)
+    left_b = [mi for mi in agg_b if mi not in used_b]
+    sa, sb = _module_symbols(MA), _module_symbols(MB)
+    cand = []
+    for a in left_a:
+        for b in left_b:
+            A, B = sa.get(a), sb.get(b)
+            if not A or not B:
+                continue
+            inter = len(A & B)
+            if inter and inter / len(A | B) >= 0.5:
+                cand.append((inter / len(A | B), inter, a, b))
+    cand.sort(reverse=True)
+    ua, ub = set(), set()
+    for _j, _n, a, b in cand:
+        if a not in ua and b not in ub:
+            pairs.append((a, b, "symbols"))
+            ua.add(a)
+            ub.add(b)
+    pairs += [(a, None, "") for a in left_a if a not in ua]
+    pairs += [(None, b, "") for b in left_b if b not in ub]
+    return pairs
+
+
+def _level_ids(M, level):
+    if level == "module":
+        return [lf["mod"] for lf in M["leaves"]], None
+    G = M["groups"][level]
+    return G["leaf"], G["gap"]
+
+
+def _side(e):
+    if e is None:
+        return None
+    return dict(bytes=e["bytes"], start=e["start"], reg=e["reg"], ranges=e["ranges"])
+
+
+def compare_level(MA, MB, level):
+    la, ga = _level_ids(MA, level)
+    lb, gb = _level_ids(MB, level)
+    agg_a, agg_b = collect(MA, la, ga), collect(MB, lb, gb)
+    if level == "module":
+        pairs = match_modules(MA, MB, agg_a, agg_b)
+        name_a = lambda i: MA["mods"][i]["name"]
+        name_b = lambda i: MB["mods"][i]["name"]
+    else:
+        keys_a, keys_b = MA["groups"][level]["keys"], MB["groups"][level]["keys"]
+        by_key_b = {keys_b[g]: g for g in agg_b}
+        pairs, used = [], set()
+        for g in agg_a:
+            b = by_key_b.get(keys_a[g])
+            pairs.append((g, b, "name" if b is not None else ""))
+            if b is not None:
+                used.add(b)
+        pairs += [(None, g, "") for g in agg_b if g not in used]
+        name_a = lambda i: MA["groups"][level]["labels"][i]
+        name_b = lambda i: MB["groups"][level]["labels"][i]
+    items, item_a, item_b = [], {}, {}
+    for a, b, how in pairs:
+        la_ = name_a(a) if a is not None else None
+        lb_ = name_b(b) if b is not None else None
+        it = dict(label=lb_ if lb_ is not None else la_, alt=la_ if (how == "symbols" and la_ != lb_) else None,
+                  a=_side(agg_a.get(a)) if a is not None else None, b=_side(agg_b.get(b)) if b is not None else None,
+                  how=how)
+        if a is not None:
+            item_a[a] = len(items)
+        if b is not None:
+            item_b[b] = len(items)
+        items.append(it)
+    _compare_status(items)
+    leaf_a = [item_a.get(x, -1) if x is not None else -1 for x in la]
+    leaf_b = [item_b.get(x, -1) if x is not None else -1 for x in lb]
+    gap_a = {str(c): item_a.get(g, -1) for c, g in (ga or {}).items()}
+    gap_b = {str(c): item_b.get(g, -1) for c, g in (gb or {}).items()}
+    return dict(items=items, leafA=leaf_a, leafB=leaf_b, gapA=gap_a, gapB=gap_b)
+
+
+def _compare_status(items):
+    for it in items:
+        a, b = it["a"], it["b"]
+        if a is None:
+            it["st"] = "new"
+        elif b is None:
+            it["st"] = "gone"
+        elif b["bytes"] > a["bytes"]:
+            it["st"] = "grow"
+        elif b["bytes"] < a["bytes"]:
+            it["st"] = "shrink"
+        else:
+            it["st"] = "same"
+    # posizione: "traslato" se nella nuova build ha lo stesso predecessore e la stessa regione
+    # (cioè è stato solo spinto da chi lo precede), altrimenti "riallocato"
+    common = [it for it in items if it["a"] and it["b"]]
+    prev_a, prev_b = {}, {}
+    for key, prev in (("a", prev_a), ("b", prev_b)):
+        last = None
+        for it in sorted(common, key=lambda x: x[key]["start"]):
+            prev[id(it)] = id(last) if last is not None else None
+            last = it
+    for it in items:
+        if not (it["a"] and it["b"]):
+            it["pos"] = ""
+        elif it["a"]["start"] == it["b"]["start"]:
+            it["pos"] = "same"
+        elif prev_a[id(it)] == prev_b[id(it)] and it["a"]["reg"] == it["b"]["reg"]:
+            it["pos"] = "shift"
+        else:
+            it["pos"] = "moved"
+
+
+def build_compare(MA, MB):
+    levels = list(COMPARE_LEVELS) + (["rules"] if "rules" in MA["groups"] and "rules" in MB["groups"] else [])
+    data = {lv: compare_level(MA, MB, lv) for lv in levels}
+    notes = []
+    mods = data["module"]["items"]
+    by_sym = [it for it in mods if it["how"] == "symbols"]
+    if by_sym:
+        notes.append(("info", tr("d_cmp_sym", n=len(by_sym), list=", ".join(
+            "%s -> %s" % (it["alt"], it["label"]) for it in by_sym[:4]) + (" ..." if len(by_sym) > 4 else ""))))
+    only_a = sum(1 for it in mods if it["st"] == "gone")
+    only_b = sum(1 for it in mods if it["st"] == "new")
+    if only_a or only_b:
+        notes.append(("info", tr("d_cmp_unmatched", a=only_a, b=only_b)))
+    if MA["mp"]["device"] != MB["mp"]["device"] or MA["totals"]["flash"] != MB["totals"]["flash"]:
+        notes.append(("info", tr("d_cmp_device", a=device_name(MA["mp"]["device"]) or "?", fa=MA["totals"]["flash"],
+                                 b=device_name(MB["mp"]["device"]) or "?", fb=MB["totals"]["flash"])))
+    return levels, data, notes
+
+
+def _lbl(x):
+    return x[LANG] if isinstance(x, dict) else x
+
+
+def print_compare(MA, MB, name_a, name_b, data, top):
+    L = loc
+    bw = L("bytes_word")
+    TA, TB = MA["totals"], MB["totals"]
+    sg = lambda n: ("+" if n > 0 else "") + fmt_int(n)
+    print()
+    print(L("c_cmp_title", a=name_a, b=name_b))
+    print("-" * 78)
+    print("%-28s %12s %12s %12s" % ("", L("c_old"), L("c_new"), "delta"))
+    for key, label in (("flash", "c_total"), ("used", "c_used"), ("free", "c_free"), ("maxfree", "c_maxfree")):
+        print("%-28s %12s %12s %12s" % (L(label) + " (" + bw + ")", fmt_int(TA[key]), fmt_int(TB[key]), sg(TB[key] - TA[key])))
+    print()
+    print("%-44s %11s %11s %10s" % (L("c_macro"), L("c_old"), L("c_new"), "delta"))
+    for it in sorted(data["macro"]["items"], key=lambda x: -((x["b"] or x["a"])["bytes"])):
+        a = it["a"]["bytes"] if it["a"] else 0
+        b = it["b"]["bytes"] if it["b"] else 0
+        print("%-44s %11s %11s %10s" % (_lbl(it["label"])[:44], fmt_int(a), fmt_int(b), sg(b - a)))
+    mods = data["module"]["items"]
+    changed = [it for it in mods if it["st"] != "same" or it["pos"] == "moved"]
+    changed.sort(key=lambda it: -abs((it["b"]["bytes"] if it["b"] else 0) - (it["a"]["bytes"] if it["a"] else 0)))
+    print()
+    print("%-40s %10s %10s %9s  %-11s %s" % (L("c_cmp_mods"), L("c_old"), L("c_new"), "delta", "", ""))
+    if not changed:
+        print("  " + L("c_cmp_none"))
+    for it in changed[:top]:
+        a = it["a"]["bytes"] if it["a"] else 0
+        b = it["b"]["bytes"] if it["b"] else 0
+        print("%-40s %10s %10s %9s  %-11s %s" % (_lbl(it["label"])[:40], fmt_int(a) if it["a"] else "-", fmt_int(b) if it["b"] else "-",
+                                               sg(b - a), L("st_" + it["st"]), L("pos_" + it["pos"]) if it["pos"] else ""))
+    cnt = collections.Counter(it["st"] for it in mods)
+    pcnt = collections.Counter(it["pos"] for it in mods)
+    print()
+    print(L("c_cmp_summary", new=cnt["new"], gone=cnt["gone"], grow=cnt["grow"], shrink=cnt["shrink"], same=cnt["same"],
+            moved=pcnt["moved"], shift=pcnt["shift"], psame=pcnt["same"]))
+    print()
+
+
+def export_compare(MA, MB, files_a, files_b, levels, data, notes):
+    def side(M, files):
+        T = M["totals"]
+        return dict(device=device_name(M["mp"]["device"]), tool=M["mp"]["tool"], files=files, flashEnd=T["flash_end"],
+                    totals=dict(flash=T["flash"], used=T["used"], free=T["free"], maxfree=T["maxfree"]),
+                    runs=M["runs"], leafMod=[lf["mod"] for lf in M["leaves"]], leafSec=[lf["sec"] for lf in M["leaves"]],
+                    modNames=[m["name"] for m in M["mods"]], secNames=[x["name"] for x in M["sections"]],
+                    warn=[t for lvl, t in M["diag"] if lvl == "warn"])
+    fe = max(MA["totals"]["flash_end"], MB["totals"]["flash_end"])
+    rows = (fe + PAGE - 1) // PAGE
+    return dict(meta=dict(version=VERSION, lang=LANG, generated=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                          rowSpan=0x800 if rows <= 180 else (0x1000 if rows <= 360 else 0x2000), page=PAGE),
+                cats=[dict(id=cid, label=tr("cat_" + cid)) for cid in CAT_IDS],
+                A=side(MA, files_a), B=side(MB, files_b), levelOrder=levels, levels=data,
+                notes=[dict(level=l, text=t) for l, t in notes])
+
+
+def write_compare_html(path, data):
+    css = HTML_TEMPLATE.split("<style>", 1)[1].split("</style>", 1)[0]
+    payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    page = COMPARE_TEMPLATE.replace("/*__CSS__*/", css).replace("/*__DATA__*/null", payload) \
+        .replace("__LANG__", data["meta"]["lang"])
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(page)
+
+
 def _console_mod(m):
     if m["kind"] == "lib":
         return "%s [%s]" % (re.sub(r"^.*\(|\)$", "", m["name"]), m["lib"])
@@ -2296,6 +2587,306 @@ draw();
 """
 
 
+COMPARE_TEMPLATE = r"""<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash compare</title>
+<style>
+/*__CSS__*/
+.maps{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:820px){.maps{grid-template-columns:1fr}}
+.maps h3{font-size:13px;font-weight:600;margin:0 0 6px}
+.maps h3 span{color:var(--ink2);font-weight:400}
+.mapbox{overflow-x:auto}
+.mapbox canvas{display:block;cursor:crosshair}
+.sub b{color:var(--ink);font-weight:600}
+tr.sel td{background:var(--wash)}
+td.dpos{color:var(--ink)}
+.tag{font-size:11px;color:var(--ink2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div><h1 data-t="title"></h1><div class="sub" id="subtitle"></div></div>
+    <div class="ctrls">
+      <div class="langs" id="units" role="group" aria-label="Unit">
+        <button data-u="b" data-t="bytes" data-tt="u_tb"></button><button data-u="w" data-t="u_words" data-tt="u_tw"></button>
+      </div>
+      <div class="langs" id="langs" role="group" aria-label="Language">
+        <button data-l="it" title="Italiano">IT</button><button data-l="en" title="English">EN</button><button data-l="de" title="Deutsch">DE</button>
+      </div>
+    </div>
+  </div>
+  <nav><a href="#s-cmp" data-t="nav_cmp"></a><a href="#s-maps" data-t="nav_maps"></a><a href="#s-notes" data-t="nav_notes"></a></nav>
+  <div class="kpis" id="kpis"></div>
+
+  <section id="s-cmp">
+    <h2 data-t="h_cmp"></h2>
+    <div class="tools">
+      <label><span data-t="level"></span> <select id="level"></select></label>
+      <label><span data-t="show"></span> <select id="show"></select></label>
+      <input type="search" id="q" data-tp="q_ph"><span id="count"></span>
+    </div>
+    <div class="note" data-t="cmp_note"></div>
+    <div class="scroll"><table id="cmptab"></table></div>
+  </section>
+
+  <section id="s-maps">
+    <h2 data-t="h_maps"></h2>
+    <div class="tools">
+      <label><span data-t="row_a"></span> <select id="rowspan"></select> <span data-t="row_b"></span></label>
+      <span data-t="map_help"></span>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div id="selbar"><span id="seltxt"></span><button id="selclr" data-t="sel_clear"></button></div>
+    <div class="maps">
+      <div><h3 id="hA"></h3><div class="mapbox"><canvas id="mapA"></canvas></div></div>
+      <div><h3 id="hB"></h3><div class="mapbox"><canvas id="mapB"></canvas></div></div>
+    </div>
+  </section>
+
+  <section id="s-notes">
+    <h2 data-t="h_notes"></h2>
+    <ul class="diag" id="notes"></ul>
+  </section>
+</div>
+<div id="tip"></div>
+
+<script>
+const D = /*__DATA__*/null;
+const UI = {
+it: {
+  title: "Confronto tra build", bytes: "byte", u_words: "parole",
+  u_tb: "Byte reali di flash: 3 per istruzione", u_tw: "Parole da 24 bit: 1 per istruzione (2 unità PC)",
+  nav_cmp: "Confronto", nav_maps: "Mappe", nav_notes: "Note", old: "Vecchia", new: "Nuova",
+  k_flash: "Flash totale", k_used: "Occupata", k_free: "Libera", k_maxfree: "Buco libero più grande", k_delta: "differenza {0}",
+  h_cmp: "Confronto", level: "Livello", show: "Mostra", q_ph: "Filtra per nome",
+  lv_macro: "Macro-gruppo", lv_cat: "Categoria", lv_module: "Modulo", lv_section: "Sezione di output", lv_origin: "Origine",
+  lv_folder: "Cartella sorgente", lv_region: "Regione di memoria", lv_rules: "Regole da file",
+  sh_changed: "modifiche (dimensione o riallocazione)", sh_moves: "modifiche e traslazioni", sh_all: "tutto",
+  cmp_note: "Traslato: stesso ordine e stessa regione, spinto da ciò che lo precede. Riallocato: cambiato ordine o regione. Clic su una riga per vederla nelle due mappe.",
+  count: "{0} righe su {1}",
+  c_item: "Elemento", c_st: "Stato", c_old: "Vecchia", c_new: "Nuova", c_d: "Δ", c_dp: "Δ %", c_sa: "Inizio vecchia", c_sb: "Inizio nuova", c_pos: "Posizione",
+  st_new: "nuovo", st_gone: "rimosso", st_grow: "cresciuto", st_shrink: "ridotto", st_same: "invariato",
+  pos_same: "stesso indirizzo", pos_shift: "traslato", pos_moved: "riallocato",
+  by_sym: "abbinato per simboli: era {0}",
+  h_maps: "Le due flash", row_a: "Una riga =", row_b: "indirizzi PC", one_page: "(una pagina)",
+  map_help: "Le due mappe usano la stessa scala: allo stesso indirizzo corrisponde la stessa riga. Clic su un blocco per selezionarne l'elemento.",
+  sel_clear: "Togli evidenziazione", absent: "assente", tip_section: "Sezione", tip_module: "Modulo", tip_item: "Elemento",
+  h_notes: "Note", warn_p: "Attenzione: "
+},
+en: {
+  title: "Build comparison", bytes: "bytes", u_words: "words",
+  u_tb: "Real flash bytes: 3 per instruction", u_tw: "24-bit words: 1 per instruction (2 PC units)",
+  nav_cmp: "Comparison", nav_maps: "Maps", nav_notes: "Notes", old: "Old", new: "New",
+  k_flash: "Total flash", k_used: "Used", k_free: "Free", k_maxfree: "Largest free hole", k_delta: "difference {0}",
+  h_cmp: "Comparison", level: "Level", show: "Show", q_ph: "Filter by name",
+  lv_macro: "Macro group", lv_cat: "Category", lv_module: "Module", lv_section: "Output section", lv_origin: "Origin",
+  lv_folder: "Source folder", lv_region: "Memory region", lv_rules: "Rules from file",
+  sh_changed: "changes (size or relocation)", sh_moves: "changes and shifts", sh_all: "everything",
+  cmp_note: "Shifted: same order and region, pushed by what precedes it. Relocated: order or region changed. Click a row to see it in both maps.",
+  count: "{0} of {1} rows",
+  c_item: "Item", c_st: "Status", c_old: "Old", c_new: "New", c_d: "Δ", c_dp: "Δ %", c_sa: "Old start", c_sb: "New start", c_pos: "Position",
+  st_new: "new", st_gone: "removed", st_grow: "grown", st_shrink: "shrunk", st_same: "unchanged",
+  pos_same: "same address", pos_shift: "shifted", pos_moved: "relocated",
+  by_sym: "matched by symbols: was {0}",
+  h_maps: "The two flashes", row_a: "One row =", row_b: "PC addresses", one_page: "(one page)",
+  map_help: "Both maps use the same scale: the same address is on the same row. Click a block to select its item.",
+  sel_clear: "Clear highlight", absent: "absent", tip_section: "Section", tip_module: "Module", tip_item: "Item",
+  h_notes: "Notes", warn_p: "Warning: "
+},
+de: {
+  title: "Build-Vergleich", bytes: "Byte", u_words: "Worte",
+  u_tb: "Echte Flash-Bytes: 3 pro Befehl", u_tw: "24-Bit-Worte: 1 pro Befehl (2 PC-Einheiten)",
+  nav_cmp: "Vergleich", nav_maps: "Karten", nav_notes: "Hinweise", old: "Alt", new: "Neu",
+  k_flash: "Flash gesamt", k_used: "Belegt", k_free: "Frei", k_maxfree: "Größte freie Lücke", k_delta: "Differenz {0}",
+  h_cmp: "Vergleich", level: "Ebene", show: "Anzeigen", q_ph: "Nach Name filtern",
+  lv_macro: "Makrogruppe", lv_cat: "Kategorie", lv_module: "Modul", lv_section: "Output-Sektion", lv_origin: "Herkunft",
+  lv_folder: "Quellordner", lv_region: "Speicherregion", lv_rules: "Regeln aus Datei",
+  sh_changed: "Änderungen (Größe oder Umplatzierung)", sh_moves: "Änderungen und Verschiebungen", sh_all: "alles",
+  cmp_note: "Verschoben: gleiche Reihenfolge und Region, nur vom Vorgänger verdrängt. Umplatziert: Reihenfolge oder Region geändert. Klick auf eine Zeile zeigt sie in beiden Karten.",
+  count: "{0} von {1} Zeilen",
+  c_item: "Element", c_st: "Status", c_old: "Alt", c_new: "Neu", c_d: "Δ", c_dp: "Δ %", c_sa: "Anfang alt", c_sb: "Anfang neu", c_pos: "Position",
+  st_new: "neu", st_gone: "entfernt", st_grow: "gewachsen", st_shrink: "geschrumpft", st_same: "unverändert",
+  pos_same: "gleiche Adresse", pos_shift: "verschoben", pos_moved: "umplatziert",
+  by_sym: "über Symbole zugeordnet: war {0}",
+  h_maps: "Die beiden Flash-Speicher", row_a: "Eine Zeile =", row_b: "PC-Adressen", one_page: "(eine Seite)",
+  map_help: "Beide Karten haben denselben Maßstab: gleiche Adresse, gleiche Zeile. Klick auf einen Block wählt sein Element.",
+  sel_clear: "Hervorhebung aufheben", absent: "nicht vorhanden", tip_section: "Sektion", tip_module: "Modul", tip_item: "Element",
+  h_notes: "Hinweise", warn_p: "Achtung: "
+}};
+const LS = {lang: 'flashmap.lang', unit: 'flashmap.unit', level: 'flashmap.cmplevel', show: 'flashmap.cmpshow'};
+const ls = k => { try { return localStorage.getItem(LS[k]); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(LS[k], v); } catch (e) {} };
+let L = UI[ls('lang')] ? ls('lang') : (UI[D.meta.lang] ? D.meta.lang : 'it');
+let U = ls('unit') === 'w' ? 'w' : 'b';
+let LV = D.levelOrder.includes(ls('level')) ? ls('level') : 'module';
+let SHOW = ['changed', 'moves', 'all'].includes(ls('show')) ? ls('show') : 'changed';
+let sortKey = 'absd', sortDir = -1, sel = null, rowSpan = D.meta.rowSpan;
+const t = (k, ...a) => { let s = UI[L][k]; if (s === undefined) s = UI.it[k] !== undefined ? UI.it[k] : k; a.forEach((v, i) => { s = s.split('{' + i + '}').join(v); }); return s; };
+const tx = o => (o && typeof o === 'object') ? (o[L] !== undefined ? o[L] : o.it) : (o || '');
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fi = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, L === 'en' ? ',' : '.');
+const sz = bytes => fi(U === 'w' ? bytes / 3 : bytes);
+const un = () => t(U === 'w' ? 'u_words' : 'bytes');
+const sgn = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + sz(Math.abs(n));
+const hx = a => '0x' + a.toString(16).toUpperCase().padStart(6, '0');
+const b3 = pc => Math.floor((pc * 3 + 1) / 2);
+const pctv = v => (v * 100).toFixed(1).replace('.', L === 'en' ? '.' : ',') + '%';
+const FREE = 9, RESERVED = 10, HEXONLY = 11, UNMAPPED = 12;
+const catLabel = i => tx(D.cats[i].label);
+const swatch = i => `<span class="sw${i === HEXONLY ? ' hx' : ''}" style="${i === HEXONLY ? '' : 'background:var(--c' + i + ')'}"></span>`;
+const css = () => { const s = getComputedStyle(document.documentElement); const o = {};
+  ['surface','ink','ink2'].forEach(k => o[k] = s.getPropertyValue('--' + k).trim());
+  o.c = []; for (let i = 0; i <= 12; i++) o.c.push(s.getPropertyValue('--c' + i).trim()); return o; };
+const SIDE = {A: D.A, B: D.B};
+
+/* ---------- testata e KPI ---------- */
+function renderHead() {
+  document.title = t('title');
+  const line = (k, S) => `<b>${esc(t(k))}</b>: ${esc([S.files.map, S.files.elf, S.files.hex].filter(Boolean).join(' · '))} · ${esc(S.device || '')} · ${sz(S.totals.flash)} ${un()}`;
+  $('subtitle').innerHTML = line('old', D.A) + '<br>' + line('new', D.B);
+  const kpi = (l, k) => { const a = D.A.totals[k], b = D.B.totals[k];
+    return `<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${sz(a)} → ${sz(b)}</div><div class="d">${esc(un())} · ${esc(t('k_delta', sgn(b - a)))}</div></div>`; };
+  $('kpis').innerHTML = kpi(t('k_flash'), 'flash') + kpi(t('k_used'), 'used') + kpi(t('k_free'), 'free') + kpi(t('k_maxfree'), 'maxfree');
+  $('hA').innerHTML = `${esc(t('old'))} <span>${esc(D.A.device || '')} · ${esc(D.A.files.map)}</span>`;
+  $('hB').innerHTML = `${esc(t('new'))} <span>${esc(D.B.device || '')} · ${esc(D.B.files.map)}</span>`;
+}
+
+/* ---------- tabella ---------- */
+function rowsFor() {
+  return D.levels[LV].items.map((it, i) => { const a = it.a ? it.a.bytes : 0, b = it.b ? it.b.bytes : 0, d = b - a;
+    return {i, it, label: tx(it.label), alt: it.alt ? tx(it.alt) : '', st: it.st, pos: it.pos, a, b, d, absd: Math.abs(d),
+      dp: it.a && a ? d / a : (it.b ? Infinity : 0), sa: it.a ? it.a.start : Infinity, sb: it.b ? it.b.start : Infinity,
+      stl: t('st_' + it.st), posl: it.pos ? t('pos_' + it.pos) : ''}; });
+}
+const visible = r => SHOW === 'all' || r.st !== 'same' || r.pos === 'moved' || (SHOW === 'moves' && r.pos === 'shift');
+const COLS = [
+  {k: 'label', h: 'c_item', cls: 'w', f: r => esc(r.label) + (r.it.how === 'symbols' ? ` <span class="pill" title="${esc(t('by_sym', r.alt))}">${esc(t('by_sym', r.alt))}</span>` : '')},
+  {k: 'stl', h: 'c_st', f: r => esc(r.stl)},
+  {k: 'a', h: 'c_old', n: 1, f: r => r.it.a ? sz(r.a) : '–'},
+  {k: 'b', h: 'c_new', n: 1, f: r => r.it.b ? sz(r.b) : '–'},
+  {k: 'absd', h: 'c_d', n: 1, f: r => r.d ? sgn(r.d) : ''},
+  {k: 'dp', h: 'c_dp', n: 1, f: r => r.d && isFinite(r.dp) ? (r.dp > 0 ? '+' : '−') + pctv(Math.abs(r.dp)) : ''},
+  {k: 'sa', h: 'c_sa', n: 1, asc: 1, cls: 'a', f: r => r.it.a ? hx(r.sa) : ''},
+  {k: 'sb', h: 'c_sb', n: 1, asc: 1, cls: 'a', f: r => r.it.b ? hx(r.sb) : ''},
+  {k: 'posl', h: 'c_pos', f: r => esc(r.posl)}];
+function renderTable() {
+  const q = $('q').value.toLowerCase(), all = rowsFor();
+  const rows = all.filter(r => visible(r) && (!q || (r.label + ' ' + r.alt).toLowerCase().includes(q)));
+  const col = COLS.find(c => c.k === sortKey);
+  rows.sort((x, y) => (col.n ? x[sortKey] - y[sortKey] : String(x[sortKey]).localeCompare(String(y[sortKey]))) * sortDir || y.absd - x.absd);
+  $('count').textContent = t('count', fi(rows.length), fi(all.length));
+  $('cmptab').innerHTML = '<tr>' + COLS.map(c => `<th class="s ${c.n ? 'n' : ''}" data-k="${c.k}">${esc(t(c.h))}${c.k === sortKey ? (sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
+    rows.map(r => `<tr class="click${r.i === sel ? ' sel' : ''}" data-i="${r.i}">` + COLS.map(c => `<td class="${c.cls || (c.n ? 'n' : '')}">${c.f(r)}</td>`).join('') + '</tr>').join('');
+}
+$('cmptab').addEventListener('click', ev => {
+  const th = ev.target.closest('th[data-k]');
+  if (th) { const k = th.dataset.k; if (k === sortKey) sortDir = -sortDir; else { const c = COLS.find(x => x.k === k); sortKey = k; sortDir = c.asc ? 1 : (c.n ? -1 : 1); } renderTable(); return; }
+  const tr = ev.target.closest('tr[data-i]'); if (tr) { select(+tr.dataset.i, true); } });
+$('q').oninput = renderTable;
+$('level').onchange = ev => { LV = ev.target.value; lsSet('level', LV); sel = null; renderTable(); renderSel(); drawMaps(); };
+$('show').onchange = ev => { SHOW = ev.target.value; lsSet('show', SHOW); renderTable(); };
+function renderSelects() {
+  $('level').innerHTML = D.levelOrder.map(l => `<option value="${l}"${l === LV ? ' selected' : ''}>${esc(t('lv_' + l))}</option>`).join('');
+  $('show').innerHTML = ['changed', 'moves', 'all'].map(s => `<option value="${s}"${s === SHOW ? ' selected' : ''}>${esc(t('sh_' + s))}</option>`).join('');
+  $('rowspan').innerHTML = [0x400, 0x800, 0x1000, 0x2000, 0x4000].map(v => `<option value="${v}"${v === rowSpan ? ' selected' : ''}>0x${v.toString(16).toUpperCase()}${v === D.meta.page ? ' ' + esc(t('one_page')) : ''}</option>`).join('');
+}
+$('rowspan').onchange = ev => { rowSpan = +ev.target.value; drawMaps(); };
+
+/* ---------- mappe ---------- */
+function makeMap(cv, S, side) {
+  const ctx = cv.getContext('2d'); let G = {}, hatch = null;
+  const runs = S.runs;
+  const findRun = a => { let lo = 0, hi = runs.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1, r = runs[m];
+    if (a < r[0]) hi = m - 1; else if (a >= r[0] + r[1]) lo = m + 1; else return m; } return -1; };
+  function geom() { const W = Math.max(300, cv.parentElement.clientWidth), gut = 62, rowH = 10, gap = 2, top = 4;
+    const rows = Math.ceil(S.flashEnd / rowSpan); return {W, gut, rowH, gap, top, rows, plotW: W - gut - 4, H: top * 2 + rows * (rowH + gap)}; }
+  function span(a0, a1, fill) { ctx.fillStyle = fill; let a = a0;
+    while (a < a1) { const r = Math.floor(a / rowSpan), e = Math.min(a1, (r + 1) * rowSpan);
+      const x0 = G.gut + (a - r * rowSpan) / rowSpan * G.plotW, x1 = G.gut + (e - r * rowSpan) / rowSpan * G.plotW;
+      ctx.fillRect(x0, G.top + r * (G.rowH + G.gap), Math.max(x1 - x0, 1), G.rowH); a = e; } }
+  function makeHatch(C) { const p = document.createElement('canvas'); p.width = p.height = 6; const c = p.getContext('2d');
+    c.fillStyle = C.c[9]; c.fillRect(0, 0, 6, 6); c.strokeStyle = C.c[11]; c.lineWidth = 1.6; c.beginPath();
+    c.moveTo(-1, 7); c.lineTo(7, -1); c.moveTo(-4, 4); c.lineTo(4, -4); c.moveTo(2, 10); c.lineTo(10, 2); c.stroke(); return ctx.createPattern(p, 'repeat'); }
+  const fillOf = (C, cat) => cat === HEXONLY ? hatch : C.c[cat];
+  function draw(ranges) { const C = css(); G = geom(); const dpr = window.devicePixelRatio || 1;
+    cv.width = G.W * dpr; cv.height = G.H * dpr; cv.style.width = G.W + 'px'; cv.style.height = G.H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, G.W, G.H); hatch = makeHatch(C);
+    ctx.font = '10px ui-monospace,Consolas,monospace'; ctx.textBaseline = 'middle'; ctx.fillStyle = C.ink2;
+    const step = G.rows > 120 ? 4 : 2;
+    for (let r = 0; r < G.rows; r += step) ctx.fillText(hx(r * rowSpan), 4, G.top + r * (G.rowH + G.gap) + G.rowH / 2 + 0.5);
+    ctx.globalAlpha = ranges ? 0.22 : 1;
+    for (const r of runs) if (r[2] !== UNMAPPED) span(r[0], r[0] + r[1], fillOf(C, r[2]));
+    ctx.globalAlpha = 1;
+    if (ranges) for (const [a0, len] of ranges) { const a1 = a0 + len; let i = Math.max(0, findRun(a0));
+      for (; i < runs.length && runs[i][0] < a1; i++) { const r = runs[i], s0 = Math.max(a0, r[0]), s1 = Math.min(a1, r[0] + r[1]);
+        if (s1 > s0 && r[2] !== UNMAPPED) span(s0, s1, r[2] === FREE || r[2] === RESERVED ? C.ink2 : fillOf(C, r[2])); } }
+  }
+  function addrAt(ev) { const b = cv.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+    const r = Math.floor((y - G.top) / (G.rowH + G.gap)); if (r < 0 || r >= G.rows || x < G.gut || x > G.gut + G.plotW) return -1;
+    const a = r * rowSpan + Math.floor((x - G.gut) / G.plotW * rowSpan / 2) * 2; return a < S.flashEnd ? a : -1; }
+  function itemAt(r) { const lv = D.levels[LV]; if (r[3] >= 0) return lv['leaf' + side][r[3]];
+    const g = lv['gap' + side][r[2]]; return g === undefined ? -1 : g; }
+  const tip = $('tip');
+  cv.addEventListener('mousemove', ev => { const a = addrAt(ev), i = a < 0 ? -1 : findRun(a); if (i < 0) { tip.style.display = 'none'; return; }
+    const r = runs[i]; let h = `<b>${hx(a)}</b> <span class="k">· ${esc(catLabel(r[2]))}</span>`;
+    if (r[3] >= 0) { h += `<br><span class="k">${esc(t('tip_section'))}</span> ${esc(S.secNames[S.leafSec[r[3]]])}`;
+      h += `<br><span class="k">${esc(t('tip_module'))}</span> ${esc(S.modNames[S.leafMod[r[3]]])}`; }
+    const it = itemAt(r); if (it >= 0) h += `<br><span class="k">${esc(t('tip_item'))}</span> <b>${esc(tx(D.levels[LV].items[it].label))}</b>`;
+    tip.innerHTML = h; tip.style.display = 'block';
+    const tw = tip.offsetWidth, th = tip.offsetHeight; let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + tw > innerWidth - 8) x = ev.clientX - tw - 14; if (y + th > innerHeight - 8) y = ev.clientY - th - 14;
+    tip.style.left = Math.max(4, x) + 'px'; tip.style.top = Math.max(4, y) + 'px'; });
+  cv.addEventListener('mouseleave', () => tip.style.display = 'none');
+  cv.addEventListener('click', ev => { const a = addrAt(ev), i = a < 0 ? -1 : findRun(a); const it = i < 0 ? -1 : itemAt(runs[i]);
+    select(it >= 0 ? it : null, false); });
+  return {draw};
+}
+const MAP_A = makeMap($('mapA'), D.A, 'A'), MAP_B = makeMap($('mapB'), D.B, 'B');
+function drawMaps() { const it = sel === null ? null : D.levels[LV].items[sel];
+  MAP_A.draw(it ? (it.a ? it.a.ranges : []) : null); MAP_B.draw(it ? (it.b ? it.b.ranges : []) : null); }
+function renderSel() { const bar = $('selbar'); if (sel === null) { bar.style.display = 'none'; return; }
+  const it = D.levels[LV].items[sel], a = it.a ? it.a.bytes : 0, b = it.b ? it.b.bytes : 0;
+  bar.style.display = 'flex';
+  $('seltxt').innerHTML = `<b>${esc(tx(it.label))}</b> · ${esc(t('old'))} ${it.a ? sz(a) + ' @' + hx(it.a.start) : esc(t('absent'))} → ${esc(t('new'))} ${it.b ? sz(b) + ' @' + hx(it.b.start) : esc(t('absent'))} · ${esc(un())} ${b - a ? sgn(b - a) : ''}`; }
+function select(i, scroll) { sel = i; renderSel(); renderTable(); drawMaps();
+  if (scroll && i !== null) { const it = D.levels[LV].items[i], a = it.a ? it.a.start : (it.b ? it.b.start : 0);
+    const cv = $('mapA'), y = cv.getBoundingClientRect().top + scrollY + 4 + Math.floor(a / rowSpan) * 12;
+    scrollTo({top: Math.max(0, y - innerHeight / 3), behavior: 'smooth'}); } }
+$('selclr').onclick = () => select(null, false);
+function renderLegend() { $('legend').innerHTML = D.cats.map((c, i) => i).filter(i => i !== UNMAPPED).map(i => `<span>${swatch(i)}${esc(catLabel(i))}</span>`).join(''); }
+function renderNotes() {
+  const li = (lvl, txt) => `<li class="${lvl}">${lvl === 'warn' ? esc(t('warn_p')) : ''}${esc(txt)}</li>`;
+  $('notes').innerHTML = D.notes.map(n => li(n.level, tx(n.text))).join('') +
+    D.A.warn.map(w => li('warn', t('old') + ': ' + tx(w))).join('') + D.B.warn.map(w => li('warn', t('new') + ': ' + tx(w))).join('');
+}
+
+/* ---------- lingua e unità ---------- */
+function renderAll() {
+  document.documentElement.lang = L;
+  document.querySelectorAll('#langs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === L ? 'true' : 'false'));
+  document.querySelectorAll('#units button').forEach(b => b.setAttribute('aria-pressed', b.dataset.u === U ? 'true' : 'false'));
+  document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
+  document.querySelectorAll('[data-tp]').forEach(el => { el.placeholder = t(el.dataset.tp); });
+  document.querySelectorAll('[data-tt]').forEach(el => { el.title = t(el.dataset.tt); });
+  renderHead(); renderSelects(); renderTable(); renderSel(); renderLegend(); renderNotes(); }
+$('langs').addEventListener('click', ev => { const b = ev.target.closest('button[data-l]'); if (b) { L = b.dataset.l; lsSet('lang', L); renderAll(); } });
+$('units').addEventListener('click', ev => { const b = ev.target.closest('button[data-u]'); if (b) { U = b.dataset.u; lsSet('unit', U); renderAll(); } });
+addEventListener('resize', drawMaps);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawMaps);
+renderAll();
+drawMaps();
+</script>
+</body>
+</html>
+"""
+
+
 # ----------------------------------------------------------------------------
 # Riga di comando
 # ----------------------------------------------------------------------------
@@ -2340,11 +2931,72 @@ def discover(inputs):
     return found
 
 
+def analyze(files, args, rules, extra_dirs=()):
+    """Legge map/elf/hex e restituisce il modello completo, gruppi compresi."""
+    print("MAP: %s" % files["map"])
+    print("ELF: %s" % (files["elf"] or loc("c_notgiven")))
+    print("HEX: %s" % (files["hex"] or loc("c_notgiven")))
+    mp = parse_map(files["map"])
+    if not mp["osecs"]:
+        die("e_bad_map")
+    elf = Elf(files["elf"]) if files["elf"] else None
+    hexw = parse_hex(files["hex"]) if files["hex"] else None
+    M = build_model(mp, elf, hexw, args)
+    starts = [os.path.dirname(os.path.abspath(files["map"]))] + list(extra_dirs)
+    M["groups"], gnotes = assign_groups(M, load_project_dirs(find_project_configs(starts)), rules, args.groups or "")
+    M["diag"].extend(gnotes)
+    return M
+
+
+def _build_label(path):
+    path = os.path.abspath(path)
+    return os.path.basename(os.path.dirname(path)) + "/" + os.path.basename(path)
+
+
+def run_diff(args, rules):
+    models, files_all = [], []
+    for path in args.diff:
+        files = discover([path])
+        if not files["map"]:
+            die("e_diff_map", path=path)
+        dirs = [path] if os.path.isdir(path) else []
+        models.append(analyze(files, args, rules, dirs))
+        files_all.append(files)
+    MA, MB = models
+    fa, fb = files_all
+    levels, data, notes = build_compare(MA, MB)
+    print_compare(MA, MB, _build_label(fa["map"]), _build_label(fb["map"]), data, args.top)
+    for lvl, txt in notes:
+        print(("  ! " if lvl == "warn" else "  - ") + txt[LANG])
+    print()
+    out = args.out
+    if not out:
+        sa = os.path.splitext(os.path.basename(fa["map"]))[0]
+        sb = os.path.splitext(os.path.basename(fb["map"]))[0]
+        if sa == sb:
+            pa = os.path.basename(os.path.dirname(os.path.abspath(fa["map"])))
+            pb = os.path.basename(os.path.dirname(os.path.abspath(fb["map"])))
+            out = "%s_%s_vs_%s.html" % (sa, pa, pb)
+        else:
+            out = "%s_vs_%s.html" % (sa, sb)
+    data_out = export_compare(MA, MB, {k: os.path.basename(v) if v else "" for k, v in fa.items()},
+                              {k: os.path.basename(v) if v else "" for k, v in fb.items()}, levels, data, notes)
+    write_compare_html(out, data_out)
+    print(loc("c_cmp_report", path=os.path.abspath(out)))
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(data_out, f, ensure_ascii=False)
+        print(loc("c_json", path=os.path.abspath(args.json)))
+    return 0
+
+
 def main(argv=None):
     global LANG
     ap = argparse.ArgumentParser(
         description="Mappa dettagliata dell'occupazione flash per dsPIC33/PIC24 da .map + .elf + .hex (XC16 / XC-DSC).")
-    ap.add_argument("inputs", nargs="+", help="file .map, .elf, .hex in qualsiasi ordine, oppure la cartella del progetto")
+    ap.add_argument("inputs", nargs="*", help="file .map, .elf, .hex in qualsiasi ordine, oppure la cartella del progetto")
+    ap.add_argument("--diff", nargs=2, metavar=("VECCHIA", "NUOVA"),
+                    help="confronta due build: per ciascuna il .map (con .elf e .hex accanto) o la cartella del progetto")
     ap.add_argument("-o", "--out", help="report HTML da scrivere (default: nome del .map con estensione .html, "
                                          "nella cartella corrente)")
     ap.add_argument("--lang", choices=LANGS, default="it",
@@ -2371,24 +3023,16 @@ def main(argv=None):
         except Exception:
             pass
 
+    rules = load_rules(args.groups) if args.groups else None
+    if args.diff:
+        return run_diff(args, rules)
+    if not args.inputs:
+        ap.error("inputs")
+
     files = discover(args.inputs)
     if not files["map"]:
         die("e_no_map")
-    print("MAP: %s" % files["map"])
-    print("ELF: %s" % (files["elf"] or loc("c_notgiven")))
-    print("HEX: %s" % (files["hex"] or loc("c_notgiven")))
-
-    mp = parse_map(files["map"])
-    if not mp["osecs"]:
-        die("e_bad_map")
-    elf = Elf(files["elf"]) if files["elf"] else None
-    hexw = parse_hex(files["hex"]) if files["hex"] else None
-
-    M = build_model(mp, elf, hexw, args)
-    rules = load_rules(args.groups) if args.groups else None
-    starts = [os.path.dirname(os.path.abspath(files["map"]))] + [p for p in args.inputs if os.path.isdir(p)]
-    M["groups"], gnotes = assign_groups(M, load_project_dirs(find_project_configs(starts)), rules, args.groups or "")
-    M["diag"].extend(gnotes)
+    M = analyze(files, args, rules, [p for p in args.inputs if os.path.isdir(p)])
     print_summary(M, args.top)
     for pattern in args.explain:
         print_explain(M, pattern)
