@@ -9,6 +9,9 @@ Uso:
     python flashmap.py  fw.map fw.elf fw.hex          # file espliciti, in qualsiasi ordine
     python flashmap.py  fw.map fw.elf fw.hex -o mappa.html --json mappa.json --lang en
 
+Il report HTML, se non si indica -o, prende il nome del .map usato (fw.map -> fw.html)
+e viene scritto nella cartella corrente.
+
 Cosa usa di ciascun file:
     .map  (obbligatorio)  regioni di memoria, sezioni di output, sezioni di input
                           con il modulo (.o / libreria) di provenienza, opzioni del linker
@@ -38,7 +41,7 @@ import re
 import struct
 import sys
 
-VERSION = "1.4"
+VERSION = "1.5"
 LANGS = ("it", "en", "de")
 LANG = "it"             # lingua dei messaggi a terminale (impostata da --lang)
 
@@ -1950,7 +1953,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Mappa dettagliata dell'occupazione flash per dsPIC33/PIC24 da .map + .elf + .hex (XC16 / XC-DSC).")
     ap.add_argument("inputs", nargs="+", help="file .map, .elf, .hex in qualsiasi ordine, oppure la cartella del progetto")
-    ap.add_argument("-o", "--out", default="flashmap.html", help="report HTML da scrivere (default: flashmap.html)")
+    ap.add_argument("-o", "--out", help="report HTML da scrivere (default: nome del .map con estensione .html, "
+                                         "nella cartella corrente)")
     ap.add_argument("--lang", choices=LANGS, default="it",
                     help="lingua iniziale del report e dei messaggi a terminale: it, en, de (default it); "
                          "nel report si cambia comunque dalla pagina")
@@ -1992,8 +1996,9 @@ def main(argv=None):
         print_explain(M, pattern)
 
     data = export_data(M, {k: os.path.basename(v) if v else "" for k, v in files.items()})
-    write_html(args.out, data)
-    print(loc("c_report", path=os.path.abspath(args.out)))
+    out = args.out or os.path.splitext(os.path.basename(files["map"]))[0] + ".html"
+    write_html(out, data)
+    print(loc("c_report", path=os.path.abspath(out)))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
