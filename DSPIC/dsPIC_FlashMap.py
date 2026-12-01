@@ -23,6 +23,8 @@ Tutte le dimensioni in "byte" di questo report sono byte reali di flash (3 per p
 
 Lingua: il report HTML contiene italiano, inglese e tedesco e si cambia dalla pagina;
 --lang sceglie la lingua iniziale del report e quella dei messaggi a terminale.
+Unità: nel report si sceglie se vedere le dimensioni in byte reali di flash (3 per
+istruzione) o in parole da 24 bit (1 per istruzione = 2 unità PC).
 
 Solo libreria standard, nessuna dipendenza. Python 3.7+.
 """
@@ -36,7 +38,7 @@ import re
 import struct
 import sys
 
-VERSION = "1.3"
+VERSION = "1.4"
 LANGS = ("it", "en", "de")
 LANG = "it"             # lingua dei messaggi a terminale (impostata da --lang)
 
@@ -1467,6 +1469,7 @@ h1{font-size:22px;margin:0 0 2px}
 h2{font-size:16px;margin:0 0 10px}
 .sub{color:var(--ink2);font-size:13px}
 .mono,td.a,td.n,th.n{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+.ctrls{display:flex;gap:8px;flex:none;flex-wrap:wrap}
 .langs{display:flex;border:1px solid var(--axis);border-radius:6px;overflow:hidden;flex:none}
 .langs button{border:0;border-radius:0;background:var(--surface);color:var(--ink2);padding:4px 10px;font-size:12px;font-weight:600;letter-spacing:.03em}
 .langs button+button{border-left:1px solid var(--axis)}
@@ -1520,8 +1523,13 @@ input[type=search]{min-width:240px}
 <div class="wrap">
   <div class="top">
     <div><h1 id="title"></h1><div class="sub" id="subtitle"></div></div>
-    <div class="langs" id="langs" role="group" aria-label="Language">
-      <button data-l="it" title="Italiano">IT</button><button data-l="en" title="English">EN</button><button data-l="de" title="Deutsch">DE</button>
+    <div class="ctrls">
+      <div class="langs" id="units" role="group" aria-label="Unit">
+        <button data-u="b" data-t="bytes" data-tt="u_tb"></button><button data-u="w" data-t="u_words" data-tt="u_tw"></button>
+      </div>
+      <div class="langs" id="langs" role="group" aria-label="Language">
+        <button data-l="it" title="Italiano">IT</button><button data-l="en" title="English">EN</button><button data-l="de" title="Deutsch">DE</button>
+      </div>
     </div>
   </div>
   <nav>
@@ -1589,7 +1597,8 @@ const UI = {
 it: {
   title: "Mappa flash {0}", generated: "generato il {0}", bytes: "byte",
   nav_over: "Occupazione", nav_map: "Mappa", nav_layout: "Layout", nav_mods: "Moduli", nav_syms: "Simboli", nav_regs: "Regioni", nav_diag: "Diagnostica",
-  k_total: "Flash totale", k_total_d: "{0} parole · fino a {1}", k_used: "Occupata", k_free: "Libera",
+  k_total: "Flash totale", k_total_d: "{0} · fino a {1}", u_words: "parole",
+  u_tb: "Byte reali di flash: 3 per istruzione", u_tw: "Parole da 24 bit: 1 per istruzione (2 unità PC)", k_used: "Occupata", k_free: "Libera",
   k_maxfree: "Buco libero più grande", k_maxfree_d: "{0} pagine da {1} istruzioni del tutto libere",
   k_hex: "Programmato nell'HEX", k_hex_d: "parole con contenuto diverso da 0xFF",
   h_over: "Occupazione dell'intera flash", c_cat: "Categoria", c_bytes: "byte", c_pflash: "% flash", c_pused: "% occupato",
@@ -1600,10 +1609,10 @@ it: {
   tip_hex: "HEX:", tip_prog: "programmata", tip_blank: "vuota (0xFF)",
   h_layout: "Layout in ordine di indirizzo", layout_note: "Sezioni di output e buchi tra una e l'altra. Clic su una riga per evidenziarla nella mappa.",
   c_start: "Inizio", c_end: "Fine", c_section: "Sezione", c_region: "Regione", c_blank: "vuoto nell'HEX", n_sections: "{0} sezioni", reg_config: "config word",
-  h_mods: "Moduli", mods_sub: "(file oggetto e membri di libreria)", mod_ph: "Filtra per nome o libreria", mods_count: "{0} moduli · {1} byte",
+  h_mods: "Moduli", mods_sub: "(file oggetto e membri di libreria)", mod_ph: "Filtra per nome o libreria", mods_count: "{0} moduli · {1} {2}",
   c_module: "Modulo", c_origin: "Origine", c_code: "codice", c_const: "costanti", c_other: "altro", c_why: "Richiamato da (simbolo ← chi lo usa)",
   kind_app: "applicazione", kind_lib: "libreria", kind_linker: "linker", link_root: "(radice del link)",
-  h_syms: "Simboli", syms_sub: "(funzioni e tabelle)", sym_ph: "Filtra per nome o modulo", only_app: "solo applicazione", syms_count: "{0} simboli · {1} byte",
+  h_syms: "Simboli", syms_sub: "(funzioni e tabelle)", sym_ph: "Filtra per nome o modulo", only_app: "solo applicazione", syms_count: "{0} simboli · {1} {2}",
   c_symbol: "Simbolo", c_addr: "Indirizzo", c_type: "Tipo", ty_F: "funzione", ty_O: "dato", ty_static: "static", alias: "alias",
   est_note: "~ = dimensione stimata dalla distanza dal simbolo successivo (il simbolo non dichiara la propria dimensione).",
   show_all: "Mostra tutte le {0} righe",
@@ -1614,7 +1623,8 @@ it: {
 en: {
   title: "Flash map {0}", generated: "generated {0}", bytes: "bytes",
   nav_over: "Usage", nav_map: "Map", nav_layout: "Layout", nav_mods: "Modules", nav_syms: "Symbols", nav_regs: "Regions", nav_diag: "Diagnostics",
-  k_total: "Total flash", k_total_d: "{0} words · up to {1}", k_used: "Used", k_free: "Free",
+  k_total: "Total flash", k_total_d: "{0} · up to {1}", u_words: "words",
+  u_tb: "Real flash bytes: 3 per instruction", u_tw: "24-bit words: 1 per instruction (2 PC units)", k_used: "Used", k_free: "Free",
   k_maxfree: "Largest free hole", k_maxfree_d: "{0} pages of {1} instructions completely free",
   k_hex: "Programmed in the HEX", k_hex_d: "words holding something other than 0xFF",
   h_over: "Usage of the whole flash", c_cat: "Category", c_bytes: "bytes", c_pflash: "% flash", c_pused: "% of used",
@@ -1625,10 +1635,10 @@ en: {
   tip_hex: "HEX:", tip_prog: "programmed", tip_blank: "empty (0xFF)",
   h_layout: "Layout by address", layout_note: "Output sections and the holes between them. Click a row to highlight it in the map.",
   c_start: "Start", c_end: "End", c_section: "Section", c_region: "Region", c_blank: "blank in HEX", n_sections: "{0} sections", reg_config: "config words",
-  h_mods: "Modules", mods_sub: "(object files and library members)", mod_ph: "Filter by name or library", mods_count: "{0} modules · {1} bytes",
+  h_mods: "Modules", mods_sub: "(object files and library members)", mod_ph: "Filter by name or library", mods_count: "{0} modules · {1} {2}",
   c_module: "Module", c_origin: "Origin", c_code: "code", c_const: "constants", c_other: "other", c_why: "Pulled in by (symbol ← user)",
   kind_app: "application", kind_lib: "library", kind_linker: "linker", link_root: "(link root)",
-  h_syms: "Symbols", syms_sub: "(functions and tables)", sym_ph: "Filter by name or module", only_app: "application only", syms_count: "{0} symbols · {1} bytes",
+  h_syms: "Symbols", syms_sub: "(functions and tables)", sym_ph: "Filter by name or module", only_app: "application only", syms_count: "{0} symbols · {1} {2}",
   c_symbol: "Symbol", c_addr: "Address", c_type: "Type", ty_F: "function", ty_O: "data", ty_static: "static", alias: "alias",
   est_note: "~ = size estimated from the distance to the next symbol (the symbol does not declare its own size).",
   show_all: "Show all {0} rows",
@@ -1639,7 +1649,8 @@ en: {
 de: {
   title: "Flash-Belegung {0}", generated: "erstellt am {0}", bytes: "Byte",
   nav_over: "Belegung", nav_map: "Karte", nav_layout: "Layout", nav_mods: "Module", nav_syms: "Symbole", nav_regs: "Regionen", nav_diag: "Diagnose",
-  k_total: "Flash gesamt", k_total_d: "{0} Worte · bis {1}", k_used: "Belegt", k_free: "Frei",
+  k_total: "Flash gesamt", k_total_d: "{0} · bis {1}", u_words: "Worte",
+  u_tb: "Echte Flash-Bytes: 3 pro Befehl", u_tw: "24-Bit-Worte: 1 pro Befehl (2 PC-Einheiten)", k_used: "Belegt", k_free: "Frei",
   k_maxfree: "Größte freie Lücke", k_maxfree_d: "{0} Seiten zu {1} Befehlen vollständig frei",
   k_hex: "Im HEX programmiert", k_hex_d: "Worte mit anderem Inhalt als 0xFF",
   h_over: "Belegung des gesamten Flash", c_cat: "Kategorie", c_bytes: "Byte", c_pflash: "% Flash", c_pused: "% vom Belegten",
@@ -1650,10 +1661,10 @@ de: {
   tip_hex: "HEX:", tip_prog: "programmiert", tip_blank: "leer (0xFF)",
   h_layout: "Layout nach Adresse", layout_note: "Output-Sektionen und die Lücken dazwischen. Klick auf eine Zeile hebt sie in der Karte hervor.",
   c_start: "Anfang", c_end: "Ende", c_section: "Sektion", c_region: "Region", c_blank: "leer im HEX", n_sections: "{0} Sektionen", reg_config: "Config-Words",
-  h_mods: "Module", mods_sub: "(Objektdateien und Bibliotheksmitglieder)", mod_ph: "Nach Name oder Bibliothek filtern", mods_count: "{0} Module · {1} Byte",
+  h_mods: "Module", mods_sub: "(Objektdateien und Bibliotheksmitglieder)", mod_ph: "Nach Name oder Bibliothek filtern", mods_count: "{0} Module · {1} {2}",
   c_module: "Modul", c_origin: "Herkunft", c_code: "Code", c_const: "Konstanten", c_other: "Sonstiges", c_why: "Eingebunden durch (Symbol ← Nutzer)",
   kind_app: "Anwendung", kind_lib: "Bibliothek", kind_linker: "Linker", link_root: "(Link-Wurzel)",
-  h_syms: "Symbole", syms_sub: "(Funktionen und Tabellen)", sym_ph: "Nach Name oder Modul filtern", only_app: "nur Anwendung", syms_count: "{0} Symbole · {1} Byte",
+  h_syms: "Symbole", syms_sub: "(Funktionen und Tabellen)", sym_ph: "Nach Name oder Modul filtern", only_app: "nur Anwendung", syms_count: "{0} Symbole · {1} {2}",
   c_symbol: "Symbol", c_addr: "Adresse", c_type: "Typ", ty_F: "Funktion", ty_O: "Daten", ty_static: "static", alias: "Alias",
   est_note: "~ = Größe aus dem Abstand zum nächsten Symbol geschätzt (das Symbol gibt seine Größe nicht an).",
   show_all: "Alle {0} Zeilen anzeigen",
@@ -1666,10 +1677,16 @@ let L = UI[D.meta.lang] ? D.meta.lang : 'it';
 try { const saved = localStorage.getItem(LS_KEY); if (UI[saved]) L = saved; } catch (e) {}
 const t = (k, ...a) => { let s = UI[L][k]; if (s === undefined) s = UI.it[k] !== undefined ? UI.it[k] : k; a.forEach((v, i) => { s = s.split('{' + i + '}').join(v); }); return s; };
 const tx = o => (o && typeof o === 'object') ? (o[L] !== undefined ? o[L] : o.it) : (o || '');
+const LS_UNIT = 'flashmap.unit';
+let U = 'b';                       /* 'b' = byte reali di flash, 'w' = parole da 24 bit */
+try { const su = localStorage.getItem(LS_UNIT); if (su === 'b' || su === 'w') U = su; } catch (e) {}
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fi = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, L === 'en' ? ',' : '.');
+/* tutte le dimensioni arrivano in byte reali di flash: in parole si divide per 3 */
+const sz = bytes => fi(U === 'w' ? bytes / 3 : bytes);
+const un = () => t(U === 'w' ? 'u_words' : 'bytes');
 const hx = a => '0x' + a.toString(16).toUpperCase().padStart(6, '0');
 const b3 = pc => Math.floor((pc * 3 + 1) / 2);
 const pct = (n, d) => d ? (100 * n / d).toFixed(1).replace('.', L === 'en' ? '.' : ',') + '%' : '-';
@@ -1698,20 +1715,20 @@ function renderHead() {
   $('subtitle').innerHTML = [D.meta.files.map, D.meta.files.elf, D.meta.files.hex].filter(Boolean).map(esc).join(' · ')
     + '<br>' + esc(D.meta.tool || '') + ' · ' + esc(t('generated', D.meta.generated));
   const kpi = (l, v, d) => `<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${esc(v)}</div><div class="d">${esc(d)}</div></div>`;
-  const B = ' ' + t('bytes');
+  const B = ' ' + un();
   $('kpis').innerHTML =
-    kpi(t('k_total'), fi(T.flash) + B, t('k_total_d', fi(T.flash / 3), hx(T.flash_end))) +
-    kpi(t('k_used'), pct(T.used, T.flash), fi(T.used) + B) +
-    kpi(t('k_free'), pct(T.free, T.flash), fi(T.free) + B) +
-    kpi(t('k_maxfree'), fi(T.maxfree) + B, t('k_maxfree_d', T.free_pages, fi(T.page / 2))) +
-    (D.meta.hasHex ? kpi(t('k_hex'), fi(D.hexRuns.reduce((s, r) => s + r[1], 0) / 2 * 3) + B, t('k_hex_d')) : '');
+    kpi(t('k_total'), sz(T.flash) + B, t('k_total_d', U === 'w' ? fi(T.flash) + ' ' + t('bytes') : fi(T.flash / 3) + ' ' + t('u_words'), hx(T.flash_end))) +
+    kpi(t('k_used'), pct(T.used, T.flash), sz(T.used) + B) +
+    kpi(t('k_free'), pct(T.free, T.flash), sz(T.free) + B) +
+    kpi(t('k_maxfree'), sz(T.maxfree) + B, t('k_maxfree_d', T.free_pages, fi(T.page / 2))) +
+    (D.meta.hasHex ? kpi(t('k_hex'), sz(D.hexRuns.reduce((s, r) => s + r[1], 0) / 2 * 3) + B, t('k_hex_d')) : '');
 }
 function renderOver() {
   const shown = CATS.map((c, i) => ({...c, i})).filter(c => c.bytes > 0 && c.i !== UNMAPPED);
-  $('obar').innerHTML = shown.map(c => `<div title="${esc(catLabel(c.i))}: ${fi(c.bytes)} ${t('bytes')}" class="${c.i === HEXONLY ? 'hx' : ''}"
+  $('obar').innerHTML = shown.map(c => `<div title="${esc(catLabel(c.i))}: ${sz(c.bytes)} ${un()}" class="${c.i === HEXONLY ? 'hx' : ''}"
      style="flex:${c.bytes} 0 0;${c.i === HEXONLY ? '' : 'background:var(--c' + c.i + ')'}"></div>`).join('');
-  $('cattab').innerHTML = `<tr><th>${t('c_cat')}</th><th class="n">${t('c_bytes')}</th><th class="n">${t('c_pflash')}</th><th class="n">${t('c_pused')}</th></tr>` +
-    shown.map(c => `<tr><td>${swatch(c.i)}${esc(catLabel(c.i))}</td><td class="n">${fi(c.bytes)}</td><td class="n">${pct(c.bytes, T.flash)}</td>
+  $('cattab').innerHTML = `<tr><th>${t('c_cat')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th><th class="n">${t('c_pused')}</th></tr>` +
+    shown.map(c => `<tr><td>${swatch(c.i)}${esc(catLabel(c.i))}</td><td class="n">${sz(c.bytes)}</td><td class="n">${pct(c.bytes, T.flash)}</td>
       <td class="n">${(c.i <= 8 || c.i === HEXONLY) ? pct(c.bytes, T.used) : ''}</td></tr>`).join('');
   $('legend').innerHTML = shown.map(c => `<span>${swatch(c.i)}${esc(catLabel(c.i))}</span>`).join('');
 }
@@ -1757,14 +1774,14 @@ function addrAt(ev) { const b = cv.getBoundingClientRect(), x = ev.clientX - b.l
   const a = r * rowSpan + Math.floor((x - G.gut) / G.plotW * rowSpan / 2) * 2; return a < T.flash_end ? a : -1; }
 const tip = $('tip');
 cv.addEventListener('mousemove', ev => { const a = addrAt(ev); if (a < 0) { tip.style.display = 'none'; return; }
-  const i = findRun(a); if (i < 0) { tip.style.display = 'none'; return; } const r = runs[i], B = ' ' + t('bytes');
+  const i = findRun(a); if (i < 0) { tip.style.display = 'none'; return; } const r = runs[i], B = ' ' + un();
   let h = `<b>${hx(a)}</b> <span class="k">· ${esc(catLabel(r[2]))}</span>`;
   if (r[3] >= 0) { const lf = D.leaves[r[3]], sec = D.secs[lf[0]], m = modById[lf[1]];
-    h += `<br><span class="k">${t('tip_section')}</span> ${esc(sec[0])} <span class="k">@${hx(sec[1])}, ${fi(b3(sec[2]))}${B}</span>`;
-    h += `<br><span class="k">${t('tip_block')}</span> ${esc(D.names[lf[2]])} <span class="k">@${hx(lf[3])}, ${fi(b3(lf[4]))}${B}</span>`;
+    h += `<br><span class="k">${t('tip_section')}</span> ${esc(sec[0])} <span class="k">@${hx(sec[1])}, ${sz(b3(sec[2]))}${B}</span>`;
+    h += `<br><span class="k">${t('tip_block')}</span> ${esc(D.names[lf[2]])} <span class="k">@${hx(lf[3])}, ${sz(b3(lf[4]))}${B}</span>`;
     if (m) h += `<br><span class="k">${t('tip_module')}</span> ${esc(m.name)}`;
-    const s = findSym(a); if (s) h += `<br><span class="k">${t('tip_symbol')}</span> <b>${esc(s[2])}</b> <span class="k">+0x${(a - s[0]).toString(16)}, ${s[5] ? '~' : ''}${fi(b3(s[1]))}${B}</span>`;
-  } else h += `<br><span class="k">${t('tip_range', hx(r[0]), hx(r[0] + r[1] - 2))}, ${fi(b3(r[1]))}${B}</span>`;
+    const s = findSym(a); if (s) h += `<br><span class="k">${t('tip_symbol')}</span> <b>${esc(s[2])}</b> <span class="k">+0x${(a - s[0]).toString(16)}, ${s[5] ? '~' : ''}${sz(b3(s[1]))}${B}</span>`;
+  } else h += `<br><span class="k">${t('tip_range', hx(r[0]), hx(r[0] + r[1] - 2))}, ${sz(b3(r[1]))}${B}</span>`;
   if (D.meta.hasHex) h += `<br><span class="k">${t('tip_hex')}</span> ${inHex(a) ? t('tip_prog') : t('tip_blank')}`;
   tip.innerHTML = h; tip.style.display = 'block';
   const tw = tip.offsetWidth, th = tip.offsetHeight; let x = ev.clientX + 14, y = ev.clientY + 14;
@@ -1777,7 +1794,7 @@ cv.addEventListener('click', ev => { const a = addrAt(ev); const i = a < 0 ? -1 
     select({label: () => t('sel_block', D.names[lf[2]] + ' @' + hx(lf[3])), ranges: [[lf[3], lf[3] + lf[4]]]}, false); } });
 function renderSel() { const bar = $('selbar'); if (!sel) { bar.style.display = 'none'; return; }
   const tot = sel.ranges.reduce((n, r) => n + r[1] - r[0], 0); bar.style.display = 'flex';
-  $('seltxt').innerHTML = '<b>' + esc(sel.label()) + '</b> · ' + fi(b3(tot)) + ' ' + t('bytes') +
+  $('seltxt').innerHTML = '<b>' + esc(sel.label()) + '</b> · ' + sz(b3(tot)) + ' ' + un() +
     (sel.ranges.length > 1 ? ' ' + t('sel_blocks', sel.ranges.length) : '') + ' · ' + t('sel_from', hx(sel.ranges[0][0])); }
 function select(s, scroll) { sel = s; renderSel();
   if (s && scroll) { const r = Math.floor(s.ranges[0][0] / rowSpan), y = cv.getBoundingClientRect().top + scrollY + G.top + r * (G.rowH + G.gap);
@@ -1800,11 +1817,11 @@ function renderDiag() {
 /* ---------- layout ---------- */
 const layName = r => r.t === 'gap' ? catLabel(r.cat) : (r.n > 1 ? r.name + ' (' + t('n_sections', r.n) + ')' : r.name);
 function renderLayout() {
-  $('laytab').innerHTML = `<tr><th>${t('c_start')}</th><th>${t('c_end')}</th><th>${t('c_section')}</th><th>${t('c_region')}</th><th class="n">${t('c_bytes')}</th><th class="n">${t('c_pflash')}</th>` +
+  $('laytab').innerHTML = `<tr><th>${t('c_start')}</th><th>${t('c_end')}</th><th>${t('c_section')}</th><th>${t('c_region')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th>` +
     (D.meta.hasHex ? `<th class="n">${t('c_blank')}</th>` : '') + '</tr>' +
     D.layout.map((r, i) => `<tr class="click ${r.t === 'gap' ? 'gap' : ''}" data-i="${i}"><td class="a">${hx(r.start)}</td><td class="a">${hx(r.end - 2)}</td>
-      <td>${swatch(r.cat)}${esc(layName(r))}</td><td>${esc(r.rcfg ? t('reg_config') : r.region)}</td><td class="n">${fi(r.bytes)}</td><td class="n">${pct(r.bytes, T.flash)}</td>
-      ${D.meta.hasHex ? `<td class="n">${r.blank ? fi(r.blank) : ''}</td>` : ''}</tr>`).join('');
+      <td>${swatch(r.cat)}${esc(layName(r))}</td><td>${esc(r.rcfg ? t('reg_config') : r.region)}</td><td class="n">${sz(r.bytes)}</td><td class="n">${pct(r.bytes, T.flash)}</td>
+      ${D.meta.hasHex ? `<td class="n">${r.blank ? sz(r.blank) : ''}</td>` : ''}</tr>`).join('');
 }
 $('laytab').addEventListener('click', ev => { const tr = ev.target.closest('tr[data-i]'); if (!tr) return; const r = D.layout[+tr.dataset.i];
   select({label: () => layName(r), ranges: [[r.start, r.end]]}, true); });
@@ -1814,7 +1831,7 @@ function sortable(tab, cols, getRows, onRow, limit) { let key = cols.find(c => c
   function render() { let rows = getRows().slice(); const col = cols.find(c => c.k === key);
     rows.sort((a, b) => { const x = a[key], y = b[key]; return (col.num ? x - y : String(x).localeCompare(String(y))) * dir; });
     const total = rows.length; if (!all && limit && rows.length > limit) rows = rows.slice(0, limit);
-    tab.innerHTML = '<tr>' + cols.map(c => `<th class="s ${c.num ? 'n' : ''}" data-k="${c.k}">${esc(t(c.label))}${c.k === key ? (dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
+    tab.innerHTML = '<tr>' + cols.map(c => `<th class="s ${c.num ? 'n' : ''}" data-k="${c.k}">${esc(c.label === 'UNIT' ? un() : t(c.label))}${c.k === key ? (dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
       rows.map((r, i) => `<tr class="click" data-i="${i}">` + cols.map(c => `<td class="${c.cls || (c.num ? 'n' : '')}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k])}</td>`).join('') + '</tr>').join('') +
       (total > rows.length ? `<tr><td colspan="${cols.length}"><button data-all="1">${esc(t('show_all', fi(total)))}</button></td></tr>` : '');
     tab._rows = rows; }
@@ -1832,22 +1849,22 @@ function buildRows() {
 const renderMods = sortable($('modtab'), [
   {k: 'name', label: 'c_module', cls: 'w', fmt: (v, r) => `<span title="${esc(r.full)}">${esc(v)}</span>`},
   {k: 'kindl', label: 'c_origin'},
-  {k: 'bytes', label: 'c_bytes', num: 1, def: 1, fmt: fi}, {k: 'share', label: 'c_pused', num: 1, fmt: v => pct(v, 1)},
-  {k: 'code', label: 'c_code', num: 1, fmt: v => v ? fi(v) : ''}, {k: 'const', label: 'c_const', num: 1, fmt: v => v ? fi(v) : ''},
-  {k: 'other', label: 'c_other', num: 1, fmt: v => v ? fi(v) : ''},
+  {k: 'bytes', label: 'UNIT', num: 1, def: 1, fmt: sz}, {k: 'share', label: 'c_pused', num: 1, fmt: v => pct(v, 1)},
+  {k: 'code', label: 'c_code', num: 1, fmt: v => v ? sz(v) : ''}, {k: 'const', label: 'c_const', num: 1, fmt: v => v ? sz(v) : ''},
+  {k: 'other', label: 'c_other', num: 1, fmt: v => v ? sz(v) : ''},
   {k: 'why', label: 'c_why', cls: 'w small'}],
   () => { const q = $('modq').value.toLowerCase(); const rows = q ? modRows.filter(m => (m.name + ' ' + m.kindl + ' ' + m.why).toLowerCase().includes(q)) : modRows;
-    $('modn').textContent = t('mods_count', fi(rows.length), fi(rows.reduce((s, m) => s + m.bytes, 0))); return rows; }, selectMod, 150);
+    $('modn').textContent = t('mods_count', fi(rows.length), sz(rows.reduce((s, m) => s + m.bytes, 0)), un()); return rows; }, selectMod, 150);
 $('modq').oninput = () => renderMods();
 const renderSyms = sortable($('symtab'), [
   {k: 'name', label: 'c_symbol', cls: 'w', fmt: (v, r) => esc(v) + (r.aliases ? `<span class="pill" title="${esc(r.aliases)}">${esc(t('alias'))}</span>` : '')},
   {k: 'addr', label: 'c_addr', num: 1, cls: 'a', fmt: hx},
-  {k: 'bytes', label: 'c_bytes', num: 1, def: 1, fmt: (v, r) => (r.est ? '~' : '') + fi(v)},
+  {k: 'bytes', label: 'UNIT', num: 1, def: 1, fmt: (v, r) => (r.est ? '~' : '') + sz(v)},
   {k: 'catl', label: 'c_cat', fmt: (v, r) => swatch(r.cat) + esc(v)},
   {k: 'type', label: 'c_type'}, {k: 'mod', label: 'c_module', cls: 'w'}],
   () => { const q = $('symq').value.toLowerCase(), app = $('symapp').checked;
     const rows = symRows.filter(s => (!app || s.kind === 'app') && (!q || (s.name + ' ' + s.mod + ' ' + s.aliases).toLowerCase().includes(q)));
-    $('symn').textContent = t('syms_count', fi(rows.length), fi(rows.reduce((s, r) => s + r.bytes, 0))); return rows; },
+    $('symn').textContent = t('syms_count', fi(rows.length), sz(rows.reduce((s, r) => s + r.bytes, 0)), un()); return rows; },
   r => selectSym(r.raw, true), 200);
 $('symq').oninput = () => renderSyms(); $('symapp').onchange = () => renderSyms();
 
@@ -1857,19 +1874,27 @@ function renderRegs() { const big = D.regions.filter(r => r.kind !== 'config'), 
     org: Math.min(...cfg.map(r => r.org)), len: Math.max(...cfg.map(r => r.org + r.len)) - Math.min(...cfg.map(r => r.org)),
     size: cfg.reduce((s, r) => s + r.size, 0), used: cfg.reduce((s, r) => s + r.used, 0), free: cfg.reduce((s, r) => s + r.free, 0), maxfree: 0});
   rows.sort((a, b) => a.org - b.org);
-  $('regtab').innerHTML = `<tr><th>${t('c_region')}</th><th>${t('c_kind')}</th><th>${t('c_start')}</th><th>${t('c_end')}</th><th class="n">${t('c_bytes')}</th><th class="n">${t('c_usedb')}</th><th class="n">%</th><th class="n">${t('c_freeb')}</th><th class="n">${t('c_maxfree')}</th></tr>` +
-    rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(t('rk_' + r.kind))}</td><td class="a">${hx(r.org)}</td><td class="a">${hx(r.org + r.len - 2)}</td><td class="n">${fi(r.size)}</td>
-      <td class="n">${fi(r.used)}</td><td class="n">${pct(r.used, r.size)}</td><td class="n">${fi(r.free)}</td><td class="n">${r.maxfree ? fi(r.maxfree) : ''}</td></tr>`).join(''); }
+  $('regtab').innerHTML = `<tr><th>${t('c_region')}</th><th>${t('c_kind')}</th><th>${t('c_start')}</th><th>${t('c_end')}</th><th class="n">${un()}</th><th class="n">${t('c_usedb')}</th><th class="n">%</th><th class="n">${t('c_freeb')}</th><th class="n">${t('c_maxfree')}</th></tr>` +
+    rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(t('rk_' + r.kind))}</td><td class="a">${hx(r.org)}</td><td class="a">${hx(r.org + r.len - 2)}</td><td class="n">${sz(r.size)}</td>
+      <td class="n">${sz(r.used)}</td><td class="n">${pct(r.used, r.size)}</td><td class="n">${sz(r.free)}</td><td class="n">${r.maxfree ? sz(r.maxfree) : ''}</td></tr>`).join(''); }
 
-/* ---------- lingua ---------- */
+/* ---------- lingua e unità ---------- */
+function renderAll() {
+  document.querySelectorAll('#units button').forEach(b => b.setAttribute('aria-pressed', b.dataset.u === U ? 'true' : 'false'));
+  renderHead(); renderOver(); renderRowspan(); renderDiag(); renderLayout(); buildRows(); renderMods(); renderSyms(); renderRegs(); renderSel(); }
+function applyUnit(u, save) { if (u !== 'b' && u !== 'w') return; U = u;
+  if (save) { try { localStorage.setItem(LS_UNIT, u); } catch (e) {} }
+  renderAll(); }
 function applyLang(l, save) { if (!UI[l]) return; L = l;
   if (save) { try { localStorage.setItem(LS_KEY, l); } catch (e) {} }
   document.documentElement.lang = l;
   document.querySelectorAll('#langs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === l ? 'true' : 'false'));
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
   document.querySelectorAll('[data-tp]').forEach(el => { el.placeholder = t(el.dataset.tp); });
-  renderHead(); renderOver(); renderRowspan(); renderDiag(); renderLayout(); buildRows(); renderMods(); renderSyms(); renderRegs(); renderSel(); }
+  document.querySelectorAll('[data-tt]').forEach(el => { el.title = t(el.dataset.tt); });
+  renderAll(); }
 $('langs').addEventListener('click', ev => { const b = ev.target.closest('button[data-l]'); if (b) applyLang(b.dataset.l, true); });
+$('units').addEventListener('click', ev => { const b = ev.target.closest('button[data-u]'); if (b) applyUnit(b.dataset.u, true); });
 
 applyLang(L, false);
 draw();
