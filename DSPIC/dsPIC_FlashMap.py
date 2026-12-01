@@ -36,7 +36,7 @@ import re
 import struct
 import sys
 
-VERSION = "1.2"
+VERSION = "1.3"
 LANGS = ("it", "en", "de")
 LANG = "it"             # lingua dei messaggi a terminale (impostata da --lang)
 
@@ -162,6 +162,14 @@ MSG = {
         "Controllo: il linker dichiara {linker} byte usati nella regione program, io ne conto {mine} (differenza {diff}). Guarda le righe sopra per capire cosa manca.",
         "Check: the linker reports {linker} bytes used in the program region, this script counts {mine} (difference {diff}). See the lines above for what is missing.",
         "Prüfung: der Linker meldet {linker} belegte Byte in der Region program, das Skript zählt {mine} (Differenz {diff}). Die Zeilen oben zeigen, was fehlt."),
+    "d_elf_ram": (
+        "{n} sezioni risultano caricabili nell'ELF ma il .map le elenca nel report della RAM ({names}): escluse dal conteggio della flash.",
+        "{n} sections look loadable in the ELF but the .map lists them in the RAM report ({names}): excluded from the flash count.",
+        "{n} Sektionen wirken im ELF ladbar, stehen in der .map aber im RAM-Report ({names}): aus der Flash-Zählung ausgeschlossen."),
+    "d_excluded": (
+        "Non contati come flash: {nram} sezioni di RAM ({ram} byte di RAM) e {ndbg} sezioni di debug o non caricate. I valori iniziali delle variabili stanno in .dinit e sono attribuiti al modulo 'data_init' del linker, non ai singoli moduli.",
+        "Not counted as flash: {nram} RAM sections ({ram} bytes of RAM) and {ndbg} debug or non-loaded sections. Initial values of variables live in .dinit and are attributed to the linker's 'data_init' module, not to the individual modules.",
+        "Nicht als Flash gezählt: {nram} RAM-Sektionen ({ram} Byte RAM) und {ndbg} Debug- oder nicht geladene Sektionen. Die Initialwerte von Variablen liegen in .dinit und werden dem Linker-Modul 'data_init' zugerechnet, nicht den einzelnen Modulen."),
     "d_sym_dropped": (
         "{n} simboli dell'ELF hanno un indirizzo fuori dalla propria sezione: ignorati.",
         "{n} ELF symbols have an address outside their own section: ignored.",
@@ -205,6 +213,23 @@ MSG = {
     "c_notgiven": ("- (non fornito)", "- (not given)", "- (nicht angegeben)"),
     "c_unknown_dev": ("dispositivo sconosciuto", "unknown device", "unbekanntes Bauteil"),
     "c_unknown_tool": ("linker sconosciuto", "unknown linker", "unbekannter Linker"),
+
+    # --explain
+    "x_title": ("Dettaglio del modulo: {name}", "Module detail: {name}", "Moduldetail: {name}"),
+    "x_none": ("Nessun modulo del .map contiene '{pat}'.", "No module in the .map contains '{pat}'.",
+               "Kein Modul der .map enthält '{pat}'."),
+    "x_hdr": ("{a:<9} {b:<26} {c:<30} {d:>10} {e:>10} {f:>10}  {g}", "{a:<9} {b:<26} {c:<30} {d:>10} {e:>10} {f:>10}  {g}",
+              "{a:<9} {b:<26} {c:<30} {d:>10} {e:>10} {f:>10}  {g}"),
+    "x_cols": ("indirizzo|sezione di output|sezione di input|unità PC|byte flash|byte RAM|esito",
+               "address|output section|input section|PC units|flash bytes|RAM bytes|outcome",
+               "Adresse|Output-Sektion|Input-Sektion|PC-Einh.|Flash-Byte|RAM-Byte|Ergebnis"),
+    "x_flash": ("contato", "counted", "gezählt"),
+    "x_ram": ("RAM, escluso", "RAM, excluded", "RAM, ausgeschlossen"),
+    "x_debug": ("debug, escluso", "debug, excluded", "Debug, ausgeschlossen"),
+    "x_other": ("non caricato, escluso", "not loaded, excluded", "nicht geladen, ausgeschlossen"),
+    "x_total": ("Totale contato in flash: {flash} byte ({pc} unità PC x 1,5). Nel report: {rep} byte. Escluso: {ram} byte di RAM, {ndbg} sezioni di debug o non caricate.",
+                "Total counted in flash: {flash} bytes ({pc} PC units x 1.5). In the report: {rep} bytes. Excluded: {ram} bytes of RAM, {ndbg} debug or non-loaded sections.",
+                "In Flash gezählt: {flash} Byte ({pc} PC-Einheiten x 1,5). Im Report: {rep} Byte. Ausgeschlossen: {ram} Byte RAM, {ndbg} Debug- oder nicht geladene Sektionen."),
 
     # errori
     "e_hex_line": ("HEX: riga {ln} non valida in {path}", "HEX: invalid line {ln} in {path}", "HEX: ungültige Zeile {ln} in {path}"),
@@ -743,6 +768,7 @@ def build_model(mp, elf, hexw, args):
             break
 
     sections = []       # dict(name, vma, lma, size, exec, osec, elf_idx)
+    elf_ram = []
     elf_sec_to_sec = {}
     opb = 2
     if elf:
@@ -769,6 +795,9 @@ def build_model(mp, elf, hexw, args):
             if s["type"] != Elf.SHT_PROGBITS or not (s["flags"] & Elf.SHF_ALLOC) or (s["flags"] & Elf.SHF_WRITE) or s["size"] == 0:
                 continue
             vma = s["addr"]
+            if (s["name"], vma) in data_rows and (s["name"], vma) not in prog_set:
+                elf_ram.append(s["name"])
+                continue
             lma = vma
             for g in loads:
                 if g["offset"] <= s["offset"] < g["offset"] + g["filesz"]:
@@ -783,6 +812,9 @@ def build_model(mp, elf, hexw, args):
                        exec=bool(s["flags"] & Elf.SHF_EXEC), osec=o, elf_idx=s["idx"])
             elf_sec_to_sec[s["idx"]] = sec
             sections.append(sec)
+        if elf_ram:
+            uniq = sorted(set(elf_ram))
+            note("warn", "d_elf_ram", n=len(elf_ram), names=", ".join(uniq[:6]) + (" ..." if len(uniq) > 6 else ""))
         elf_keys = {(x["name"], x["lma"]) for x in sections}
         missing = [(n, a) for (n, a, _l) in prog_rows if (n, a) not in elf_keys]
         if missing:
@@ -852,6 +884,22 @@ def build_model(mp, elf, hexw, args):
     sections = sorted([s for s in sections if s["lma"] < flash_end], key=lambda s: (s["lma"], -s["size"]))
     for i, s in enumerate(sections):
         s["idx"] = i
+
+    # ---- esito di ogni sezione di output del .map: flash (contata), ram, debug, other
+    for o in mp["osecs"]:
+        if (o["name"], o["addr"]) in data_rows:
+            o["cls"] = "ram"
+        elif DEBUG_SECTION_RE.match(o["name"]):
+            o["cls"] = "debug"
+        else:
+            o["cls"] = "other"
+    for s in sections + outside:
+        if s["osec"] is not None:
+            s["osec"]["cls"] = "flash"
+    live = [o for o in mp["osecs"] if o["size"] > 0]
+    note("info", "d_excluded", nram=sum(1 for o in live if o["cls"] == "ram"),
+         ram=sum(o["size"] for o in live if o["cls"] == "ram"),
+         ndbg=sum(1 for o in live if o["cls"] in ("debug", "other")))
 
     # ---- mappa parola -> regione ---------------------------------------------
     KCODE = {"program": 1, "reset": 2, "ivt": 3, "config": 4}
@@ -1238,6 +1286,42 @@ def _console_mod(m):
     if m["kind"] == "lib":
         return "%s [%s]" % (re.sub(r"^.*\(|\)$", "", m["name"]), m["lib"])
     return m["name"]
+
+
+def print_explain(M, pattern):
+    """Elenca, per i moduli il cui nome contiene 'pattern', ogni sezione di input del .map
+    e dice se e' stata contata come flash oppure esclusa (RAM, debug, non caricata)."""
+    pat = pattern.replace("\\", "/").lower()
+    by_mod = collections.OrderedDict()
+    for o in M["mp"]["osecs"]:
+        for p in o["pieces"]:
+            if p["size"] and not p["fill"] and pat in p["module"].lower():
+                by_mod.setdefault(p["module"], []).append((o, p))
+    if not by_mod:
+        print(loc("x_none", pat=pattern))
+        return
+    rep_bytes = {m["key"]: m["bytes"] for m in M["mods"]}
+    cols = loc("x_cols").split("|")
+    for module, items in by_mod.items():
+        print()
+        print(loc("x_title", name=module))
+        print(MSG["x_hdr"][0].format(a=cols[0], b=cols[1], c=cols[2], d=cols[3], e=cols[4], f=cols[5], g=cols[6]))
+        pc = ram = ndbg = 0
+        for o, p in sorted(items, key=lambda x: ({"flash": 0, "ram": 1}.get(x[0]["cls"], 2), x[1]["addr"])):
+            cls = o["cls"]
+            fl = fmt_int(b3(p["size"])) if cls == "flash" else ""
+            rm = fmt_int(p["size"]) if cls == "ram" else ""
+            pcs = fmt_int(p["size"]) if cls == "flash" else ""
+            if cls == "flash":
+                pc += p["size"]
+            elif cls == "ram":
+                ram += p["size"]
+            else:
+                ndbg += 1
+            print(MSG["x_hdr"][0].format(a="0x%06X" % p["addr"], b=o["name"][:26], c=p["name"][:30], d=pcs, e=fl, f=rm,
+                                         g=loc("x_" + (cls if cls in ("flash", "ram", "debug") else "other"))))
+        print(loc("x_total", flash=b3(pc), pc=pc, rep=rep_bytes.get(module.lower(), 0), ram=ram, ndbg=ndbg))
+    print()
 
 
 def device_name(p):
@@ -1846,6 +1930,9 @@ def main(argv=None):
                     help="lingua iniziale del report e dei messaggi a terminale: it, en, de (default it); "
                          "nel report si cambia comunque dalla pagina")
     ap.add_argument("--json", help="salva anche i dati dell'analisi in JSON (utile per confrontare due build)")
+    ap.add_argument("--explain", action="append", default=[], metavar="MODULO",
+                    help="stampa, per i moduli il cui nome contiene MODULO, ogni sezione di input del .map e se e' "
+                         "stata contata come flash o esclusa perche' RAM / debug (ripetibile)")
     ap.add_argument("--top", type=int, default=15, help="righe nelle classifiche stampate a terminale (default 15)")
     ap.add_argument("--flash-end", type=lambda s: int(s, 0), default=0,
                     help="primo indirizzo PC oltre la flash; di norma ricavato dal .map (es. 0x2C000)")
@@ -1876,6 +1963,8 @@ def main(argv=None):
 
     M = build_model(mp, elf, hexw, args)
     print_summary(M, args.top)
+    for pattern in args.explain:
+        print_explain(M, pattern)
 
     data = export_data(M, {k: os.path.basename(v) if v else "" for k, v in files.items()})
     write_html(args.out, data)
