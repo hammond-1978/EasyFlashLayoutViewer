@@ -18,3 +18,11 @@ python DSPIC/dsPIC_HexCopy.py sorgente.hex destinazione.hex --ops destinazione_o
 ```
 
 Gli indirizzi sono indirizzi PC del dsPIC, come nel `.map`: un'istruzione occupa 2 unità PC, 3 byte reali di flash e 4 byte nel `.hex`. Tutti gli script usano solo la libreria standard di Python 3.7+.
+
+
+| Misura	| Valore |
+|---|---|
+| Istruzioni | (parole da 24 bit)	3.790 |
+| Unità PC | 7.580 |
+| Spazio di indirizzamento / .hex	| 15.160 byte |
+| Flash reale	| 11.370 byte |
