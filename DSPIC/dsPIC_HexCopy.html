@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HEX copy</title>
+<!--
+  dsPIC_HexCopy.html - copia aree di memoria da un file Intel HEX a un altro (o dentro lo stesso).
+  Funziona offline: i file vengono letti dal browser e non escono dal computer.
+  Stessa logica e stesso formato di uscita di dsPIC_HexCopy.py; il file di operazioni JSON
+  salvato qui si può rieseguire con:  python dsPIC_HexCopy.py SRC.hex DST.hex --ops ops.json
+-->
+<style>
+:root{
+  color-scheme: light;
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666; --line:#e7e7e7; --axis:#c2c2c2;
+  --ring:rgba(11,11,11,.10); --wash:rgba(11,11,11,.04);
+  --data:#257de0; --written:#00b894; --sel:#f47230; --selsoft:#fbd3bd; --empty:#eeeeee; --warn:#b45309; --err:#c62828;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --axis:#474747;
+    --ring:rgba(255,255,255,.10); --wash:rgba(255,255,255,.05);
+    --data:#338ced; --written:#00a888; --sel:#e76624; --selsoft:#4d2a17; --empty:#262626; --warn:#fbb315; --err:#ff6b6b;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding:20px 16px 60px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 0 2px}
+h2{font-size:16px;margin:0 0 10px}
+h3{font-size:13px;font-weight:600;margin:0 0 6px}
+.sub,.note{color:var(--ink2);font-size:13px}
+.note{font-size:12px;margin:-4px 0 10px}
+.mono,td.a,input.addr{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+section{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:16px;margin:16px 0 0}
+.langs{display:flex;border:1px solid var(--axis);border-radius:6px;overflow:hidden;flex:none}
+.langs button{border:0;border-radius:0;background:var(--surface);color:var(--ink2);padding:4px 10px;font-size:12px;font-weight:600}
+.langs button+button{border-left:1px solid var(--axis)}
+.langs button[aria-pressed=true]{background:var(--ink);color:var(--surface)}
+input,select,button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:4px 8px}
+button{cursor:pointer}
+button.primary{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+input.addr{width:120px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:820px){.cols{grid-template-columns:1fr}}
+.drop{border:1.5px dashed var(--axis);border-radius:8px;padding:12px;min-height:96px}
+.drop.over{border-color:var(--sel);background:var(--wash)}
+.drop .name{font-weight:600;word-break:break-all}
+.areas{margin-top:6px;font-size:12px;max-height:150px;overflow:auto}
+.areas a{display:inline-block;margin:0 8px 2px 0;color:var(--ink);text-decoration:none;border-bottom:1px dotted var(--axis);font-family:ui-monospace,Consolas,monospace;cursor:pointer}
+.areas a:hover{border-bottom-color:var(--ink)}
+.tools{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;font-size:13px;color:var(--ink2)}
+.form{display:grid;grid-template-columns:max-content 1fr;gap:8px 12px;align-items:center;font-size:13px}
+.form .lbl{color:var(--ink2)}
+.form .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.calc{font-size:12px;color:var(--ink2);margin-top:8px}
+ul.msgs{margin:8px 0 0;padding-left:18px;font-size:12px}
+ul.msgs li.warn{color:var(--warn)}
+ul.msgs li.err{color:var(--err)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink2);font-weight:500;font-size:12px;white-space:nowrap}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.click{cursor:pointer}
+tr.click:hover td{background:var(--wash)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--ink2);margin:8px 0}
+.sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1px solid var(--ring)}
+.mapbox{overflow-x:auto}
+.mapbox canvas{display:block;cursor:crosshair}
+#tip{position:fixed;z-index:10;pointer-events:none;display:none;background:var(--surface);color:var(--ink);border:1px solid var(--axis);
+  border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
+#tip .k{color:var(--ink2)}
+.empty{color:var(--ink2);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div><h1 data-t="title"></h1><div class="sub" data-t="subtitle"></div></div>
+    <div class="langs" id="langs" role="group" aria-label="Language">
+      <button data-l="it" title="Italiano">IT</button><button data-l="en" title="English">EN</button><button data-l="de" title="Deutsch">DE</button>
+    </div>
+  </div>
+
+  <section>
+    <h2 data-t="h_files"></h2>
+    <div class="cols">
+      <div class="drop" id="dropSrc">
+        <h3 data-t="source"></h3>
+        <input type="file" id="fileSrc" accept=".hex,.HEX">
+        <div id="infoSrc" class="calc"></div>
+        <div id="areasSrc" class="areas"></div>
+      </div>
+      <div class="drop" id="dropDst">
+        <h3 data-t="dest"></h3>
+        <input type="file" id="fileDst" accept=".hex,.HEX">
+        <label class="calc"><input type="checkbox" id="sameChk"> <span data-t="same_file"></span></label>
+        <div id="infoDst" class="calc"></div>
+        <div id="areasDst" class="areas"></div>
+      </div>
+    </div>
+    <div class="tools" style="margin-top:12px">
+      <label><span data-t="units"></span> <select id="units"></select></label>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-t="h_op"></h2>
+    <div class="form">
+      <span class="lbl" data-t="src_start"></span>
+      <div class="row"><input class="addr" id="sStart" placeholder="0x0000" spellcheck="false"></div>
+      <span class="lbl" data-t="src_extent"></span>
+      <div class="row">
+        <label><input type="radio" name="em" value="end" checked> <span data-t="by_end"></span></label>
+        <input class="addr" id="sEnd" spellcheck="false">
+        <label><input type="radio" name="em" value="len"> <span data-t="by_len"></span></label>
+        <input class="addr" id="sLen" spellcheck="false">
+      </div>
+      <span class="lbl" data-t="dst_start"></span>
+      <div class="row"><input class="addr" id="dStart" spellcheck="false"></div>
+      <span class="lbl" data-t="gaps"></span>
+      <div class="row"><select id="gaps"></select></div>
+    </div>
+    <div class="calc" id="opCalc"></div>
+    <ul class="msgs" id="opMsgs"></ul>
+    <div class="btns"><button class="primary" id="btnAdd" data-t="add"></button></div>
+  </section>
+
+  <section>
+    <h2 data-t="h_list"></h2>
+    <div class="note" data-t="list_note"></div>
+    <div id="opsBox"></div>
+    <div class="btns">
+      <button class="primary" id="btnHex" data-t="save_hex"></button>
+      <button id="btnJson" data-t="save_ops"></button>
+      <button id="btnLoad" data-t="load_ops"></button><input type="file" id="fileOps" accept=".json" hidden>
+      <button id="btnClear" data-t="clear_list"></button>
+    </div>
+    <ul class="msgs" id="listMsgs"></ul>
+  </section>
+
+  <section>
+    <h2 data-t="h_maps"></h2>
+    <div class="tools">
+      <label><span data-t="row_a"></span> <select id="rowspan"></select></label>
+      <label><span data-t="snap"></span> <select id="snap"></select></label>
+      <label><span data-t="flash_end"></span> <input class="addr" id="flashEnd" spellcheck="false" placeholder="auto"></label>
+    </div>
+    <div class="note" style="margin-top:8px" data-t="maps_note"></div>
+    <div class="legend" id="legend"></div>
+    <div class="cols">
+      <div><h3 id="hMapSrc"></h3><div class="mapbox"><canvas id="mapSrc"></canvas></div></div>
+      <div><h3 id="hMapDst"></h3><div class="mapbox"><canvas id="mapDst"></canvas></div></div>
+    </div>
+  </section>
+</div>
+<div id="tip"></div>
+
+<script>
+'use strict';
+/* ---------- testi ---------- */
+const UI = {
+it: {
+  title: "Copia aree HEX", subtitle: "Copia un intervallo di memoria da un file .hex a un altro, o dentro lo stesso. Tutto avviene nel browser: i file non lasciano il computer.",
+  h_files: "File", source: "Sorgente: da dove si legge", dest: "Destinazione: dove si scrive", same_file: "usa lo stesso file della sorgente",
+  units: "Indirizzi in", u_pc: "unità PC dsPIC (come nel .map: 2 per istruzione, nel .hex x2)", u_byte: "byte del file .hex",
+  units_locked: "Svuota la lista delle operazioni per cambiare unità",
+  nofile: "Nessun file caricato.", info: "{0} record dati · {1} byte nel file · {2} {3} con dati",
+  areas: "Aree con dati, buchi fino a 8 parole inclusi (clic per usarle):", areas_more: "… e altre {0}",
+  h_op: "Operazione", src_start: "Inizio sorgente (hex)", src_extent: "Estensione", by_end: "fine inclusa", by_len: "lunghezza",
+  dst_start: "Inizio destinazione (hex)", gaps: "Zone vuote della sorgente",
+  g_clear: "copia esatta: svuotano anche la destinazione", g_keep: "lasciano la destinazione com'è",
+  add: "Aggiungi alla lista",
+  calc_pc: "{0} → {1}  ·  {2} parole = {3} unità PC = {4} byte di flash reali ({5} byte nel .hex)",
+  calc_byte: "{0} → {1}  ·  {2} byte",
+  calc_stats: "Sorgente: {0} {2} con dati, {1} vuote. Destinazione: {3} {2} con dati verrebbero sovrascritte o svuotate; {4} {2} cambierebbero.",
+  u_words: "parole", u_bytes: "byte",
+  e_nofile: "Carica il file sorgente e quello di destinazione (o spunta \"stesso file\").",
+  e_num: "{0}: numero esadecimale non valido", e_odd: "{0}: in unità PC serve un valore pari", e_range: "La fine viene prima dell'inizio",
+  e_zero: "Lunghezza nulla",
+  w_empty_src: "L'intervallo sorgente non contiene dati.",
+  w_page: "La destinazione non è allineata alle pagine di erase da 0x800: chi programma per pagine cancella anche il resto della pagina.",
+  w_align4: "In byte l'intervallo non è multiplo di 4: su dsPIC spezzerebbe un'istruzione.",
+  w_overlap: "Sorgente e destinazione si sovrappongono nello stesso file: si legge sempre dal file originale.",
+  h_list: "Lista delle operazioni", list_note: "Le operazioni si applicano in ordine; ognuna legge dal file sorgente originale e scrive sul risultato delle precedenti. Clic su una riga per riportarla nel modulo.",
+  list_empty: "Nessuna operazione in lista.",
+  c_n: "#", c_src: "Sorgente", c_dst: "Destinazione", c_size: "Dimensione", c_gaps: "Zone vuote", c_changed: "Cambiate", c_cleared: "Svuotate",
+  gs_clear: "copia esatta", gs_keep: "lascia", remove: "Togli",
+  save_hex: "Scarica HEX risultato", save_ops: "Salva operazioni (JSON)", load_ops: "Carica operazioni…", clear_list: "Svuota lista",
+  e_ops: "File di operazioni non valido: {0}", ops_loaded: "Caricate {0} operazioni.", hex_saved: "Scaricato {0}.",
+  h_maps: "Mappe", row_a: "Una riga =", snap: "Aggancio della selezione", flash_end: "Fine della mappa (hex)",
+  s_unit_pc: "parola", s_unit_b: "byte", s_page: "pagina 0x800",
+  maps_note: "Trascina sulla mappa della sorgente per scegliere l'intervallo; clic sulla mappa della destinazione per scegliere dove copiarlo. La destinazione mostra già il risultato delle operazioni in lista.",
+  map_src: "Sorgente", map_dst: "Destinazione (risultato)",
+  lg_data: "dati", lg_written: "scritto dalle operazioni in lista", lg_sel: "operazione corrente: dati", lg_selsoft: "operazione corrente: vuoto", lg_empty: "vuoto",
+  tip_data: "dati", tip_empty: "vuoto"
+},
+en: {
+  title: "HEX area copy", subtitle: "Copies a memory range from one .hex file to another, or within the same one. Everything runs in the browser: the files never leave the computer.",
+  h_files: "Files", source: "Source: where to read from", dest: "Destination: where to write", same_file: "use the same file as the source",
+  units: "Addresses in", u_pc: "dsPIC PC units (as in the .map: 2 per instruction, x2 in the .hex)", u_byte: "bytes of the .hex file",
+  units_locked: "Clear the operation list to change units",
+  nofile: "No file loaded.", info: "{0} data records · {1} bytes in the file · {2} {3} with data",
+  areas: "Areas with data, holes up to 8 words included (click to use):", areas_more: "… and {0} more",
+  h_op: "Operation", src_start: "Source start (hex)", src_extent: "Extent", by_end: "end, inclusive", by_len: "length",
+  dst_start: "Destination start (hex)", gaps: "Empty areas of the source",
+  g_clear: "exact copy: they also empty the destination", g_keep: "leave the destination as it is",
+  add: "Add to list",
+  calc_pc: "{0} → {1}  ·  {2} words = {3} PC units = {4} real flash bytes ({5} bytes in the .hex)",
+  calc_byte: "{0} → {1}  ·  {2} bytes",
+  calc_stats: "Source: {0} {2} with data, {1} empty. Destination: {3} {2} with data would be overwritten or emptied; {4} {2} would change.",
+  u_words: "words", u_bytes: "bytes",
+  e_nofile: "Load the source and the destination file (or tick \"same file\").",
+  e_num: "{0}: invalid hexadecimal number", e_odd: "{0}: in PC units the value must be even", e_range: "The end comes before the start",
+  e_zero: "Zero length",
+  w_empty_src: "The source range holds no data.",
+  w_page: "The destination is not aligned to the 0x800 erase pages: page-wise programming also erases the rest of the page.",
+  w_align4: "In bytes the range is not a multiple of 4: on a dsPIC it would split an instruction.",
+  w_overlap: "Source and destination overlap in the same file: data is always read from the original file.",
+  h_list: "Operation list", list_note: "Operations are applied in order; each reads from the original source file and writes on the result of the previous ones. Click a row to load it into the form.",
+  list_empty: "No operations in the list.",
+  c_n: "#", c_src: "Source", c_dst: "Destination", c_size: "Size", c_gaps: "Empty areas", c_changed: "Changed", c_cleared: "Emptied",
+  gs_clear: "exact copy", gs_keep: "keep", remove: "Remove",
+  save_hex: "Download result HEX", save_ops: "Save operations (JSON)", load_ops: "Load operations…", clear_list: "Clear list",
+  e_ops: "Invalid operations file: {0}", ops_loaded: "Loaded {0} operations.", hex_saved: "Downloaded {0}.",
+  h_maps: "Maps", row_a: "One row =", snap: "Selection snap", flash_end: "Map end (hex)",
+  s_unit_pc: "word", s_unit_b: "byte", s_page: "0x800 page",
+  maps_note: "Drag on the source map to choose the range; click the destination map to choose where to copy it. The destination already shows the result of the listed operations.",
+  map_src: "Source", map_dst: "Destination (result)",
+  lg_data: "data", lg_written: "written by listed operations", lg_sel: "current operation: data", lg_selsoft: "current operation: empty", lg_empty: "empty",
+  tip_data: "data", tip_empty: "empty"
+},
+de: {
+  title: "HEX-Bereiche kopieren", subtitle: "Kopiert einen Speicherbereich von einer .hex-Datei in eine andere oder innerhalb derselben. Alles läuft im Browser: die Dateien verlassen den Rechner nicht.",
+  h_files: "Dateien", source: "Quelle: hieraus wird gelesen", dest: "Ziel: hierhin wird geschrieben", same_file: "dieselbe Datei wie die Quelle verwenden",
+  units: "Adressen in", u_pc: "dsPIC-PC-Einheiten (wie in der .map: 2 pro Befehl, im .hex x2)", u_byte: "Bytes der .hex-Datei",
+  units_locked: "Zum Wechseln der Einheit die Operationsliste leeren",
+  nofile: "Keine Datei geladen.", info: "{0} Datensätze · {1} Byte in der Datei · {2} {3} mit Daten",
+  areas: "Bereiche mit Daten, Lücken bis 8 Worte eingeschlossen (Klick zum Übernehmen):", areas_more: "… und {0} weitere",
+  h_op: "Operation", src_start: "Quellanfang (hex)", src_extent: "Umfang", by_end: "Ende, inklusive", by_len: "Länge",
+  dst_start: "Zielanfang (hex)", gaps: "Leere Bereiche der Quelle",
+  g_clear: "exakte Kopie: sie leeren auch das Ziel", g_keep: "Ziel bleibt unverändert",
+  add: "Zur Liste hinzufügen",
+  calc_pc: "{0} → {1}  ·  {2} Worte = {3} PC-Einheiten = {4} echte Flash-Byte ({5} Byte im .hex)",
+  calc_byte: "{0} → {1}  ·  {2} Byte",
+  calc_stats: "Quelle: {0} {2} mit Daten, {1} leer. Ziel: {3} {2} mit Daten würden überschrieben oder geleert; {4} {2} würden sich ändern.",
+  u_words: "Worte", u_bytes: "Byte",
+  e_nofile: "Quell- und Zieldatei laden (oder \"dieselbe Datei\" ankreuzen).",
+  e_num: "{0}: ungültige Hexadezimalzahl", e_odd: "{0}: in PC-Einheiten muss der Wert gerade sein", e_range: "Das Ende liegt vor dem Anfang",
+  e_zero: "Länge null",
+  w_empty_src: "Der Quellbereich enthält keine Daten.",
+  w_page: "Das Ziel ist nicht an den 0x800-Löschseiten ausgerichtet: seitenweises Programmieren löscht auch den Rest der Seite.",
+  w_align4: "In Byte ist der Bereich kein Vielfaches von 4: auf einem dsPIC würde ein Befehl geteilt.",
+  w_overlap: "Quelle und Ziel überlappen in derselben Datei: gelesen wird immer aus der Originaldatei.",
+  h_list: "Operationsliste", list_note: "Die Operationen werden der Reihe nach angewendet; jede liest aus der ursprünglichen Quelldatei und schreibt auf das Ergebnis der vorherigen. Klick auf eine Zeile lädt sie ins Formular.",
+  list_empty: "Keine Operationen in der Liste.",
+  c_n: "#", c_src: "Quelle", c_dst: "Ziel", c_size: "Größe", c_gaps: "Leere Bereiche", c_changed: "Geändert", c_cleared: "Geleert",
+  gs_clear: "exakte Kopie", gs_keep: "beibehalten", remove: "Entfernen",
+  save_hex: "Ergebnis-HEX herunterladen", save_ops: "Operationen speichern (JSON)", load_ops: "Operationen laden…", clear_list: "Liste leeren",
+  e_ops: "Ungültige Operationsdatei: {0}", ops_loaded: "{0} Operationen geladen.", hex_saved: "{0} heruntergeladen.",
+  h_maps: "Karten", row_a: "Eine Zeile =", snap: "Auswahl rastet ein auf", flash_end: "Kartenende (hex)",
+  s_unit_pc: "Wort", s_unit_b: "Byte", s_page: "Seite 0x800",
+  maps_note: "Auf der Quellkarte ziehen, um den Bereich zu wählen; auf die Zielkarte klicken, um festzulegen, wohin kopiert wird. Das Ziel zeigt bereits das Ergebnis der Operationen in der Liste.",
+  map_src: "Quelle", map_dst: "Ziel (Ergebnis)",
+  lg_data: "Daten", lg_written: "von Listenoperationen geschrieben", lg_sel: "aktuelle Operation: Daten", lg_selsoft: "aktuelle Operation: leer", lg_empty: "leer",
+  tip_data: "Daten", tip_empty: "leer"
+}};
+let L = 'it';
+try { const s = localStorage.getItem('flashmap.lang'); if (UI[s]) L = s; } catch (e) {}
+const t = (k, ...a) => { let s = UI[L][k]; if (s === undefined) s = UI.it[k] !== undefined ? UI.it[k] : k; a.forEach((v, i) => { s = s.split('{' + i + '}').join(v); }); return s; };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fi = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, L === 'en' ? ',' : '.');
+const hx = a => '0x' + a.toString(16).toUpperCase().padStart(6, '0');
+const h2 = b => b.toString(16).toUpperCase().padStart(2, '0');
+
+/* ---------- memoria sparsa (stessa logica di dsPIC_HexCopy.py) ---------- */
+const CH = 0x1000, REC = 16, PAGE_PC = 0x800;
+class Img {
+  constructor() { this.ch = new Map(); this.extra = []; this.nl = '\r\n'; this.lower = false; this.records = 0; this.name = ''; }
+  get(a) { const c = this.ch.get(Math.floor(a / CH)); if (!c) return null; const i = a % CH; return c.m[i] ? c.d[i] : null; }
+  set(a, v) { const k = Math.floor(a / CH); let c = this.ch.get(k);
+    if (!c) { c = {d: new Uint8Array(CH).fill(0xFF), m: new Uint8Array(CH)}; this.ch.set(k, c); }
+    c.d[a % CH] = v; c.m[a % CH] = 1; }
+  clear(a) { const c = this.ch.get(Math.floor(a / CH)); if (c) { c.m[a % CH] = 0; c.d[a % CH] = 0xFF; } }
+  clone() { const o = new Img(); for (const [k, c] of this.ch) o.ch.set(k, {d: c.d.slice(), m: c.m.slice()});
+    o.extra = this.extra.slice(); o.nl = this.nl; o.lower = this.lower; o.records = this.records; o.name = this.name; return o; }
+  keys() { return [...this.ch.keys()].sort((a, b) => a - b); }
+  byteCount() { let n = 0; for (const c of this.ch.values()) for (let i = 0; i < CH; i++) n += c.m[i]; return n; }
+}
+function parseHex(text, name) {
+  const img = new Img(); img.name = name; let base = 0;
+  img.nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const head = text.slice(0, 4000);
+  img.lower = (head.match(/[a-f]/g) || []).length > (head.match(/[A-F]/g) || []).length;
+  const lines = text.split(/\r\n|\r|\n/);
+  for (let ln = 0; ln < lines.length; ln++) {
+    const line = lines[ln].trim(); if (!line) continue;
+    const bad = () => new Error(name + ': ' + (L === 'en' ? 'invalid line ' : L === 'de' ? 'ungültige Zeile ' : 'riga non valida ') + (ln + 1));
+    if (line[0] !== ':' || (line.length - 1) % 2 || !/^[0-9a-fA-F]*$/.test(line.slice(1))) throw bad();
+    const rec = []; for (let i = 1; i < line.length; i += 2) rec.push(parseInt(line.substr(i, 2), 16));
+    if (rec.length < 5 || rec.length !== rec[0] + 5) throw bad();
+    if (rec.reduce((s, b) => s + b, 0) & 0xFF) throw new Error(name + ': checksum ' + (ln + 1));
+    const n = rec[0], off = (rec[1] << 8) | rec[2], typ = rec[3], data = rec.slice(4, 4 + n);
+    if (typ === 0) { const a = base + off; data.forEach((b, i) => img.set(a + i, b)); img.records++; }
+    else if (typ === 1) break;
+    else if (typ === 2) base = ((data[0] << 8) | data[1]) * 16;
+    else if (typ === 4) base = ((data[0] << 8) | data[1]) * 65536;
+    else if (typ === 3 || typ === 5) img.extra.push(line.toUpperCase());
+  }
+  return img;
+}
+function record(addr16, typ, data) { const body = [data.length, (addr16 >> 8) & 0xFF, addr16 & 0xFF, typ, ...data];
+  const sum = body.reduce((s, b) => s + b, 0); return ':' + body.map(h2).join('') + h2((-sum) & 0xFF); }
+function hexText(img) {
+  const lines = []; let ela = null, curAddr = 0, cur = [];
+  const flush = () => { if (!cur.length) return; const hi = Math.floor(curAddr / 65536);
+    if (hi !== ela) { lines.push(record(0, 4, [(hi >> 8) & 0xFF, hi & 0xFF])); ela = hi; }
+    lines.push(record(curAddr % 65536, 0, cur)); };
+  for (const k of img.keys()) { const c = img.ch.get(k), base = k * CH;
+    for (let i = 0; i < CH; i++) { if (!c.m[i]) continue; const a = base + i;
+      if (cur.length && (a !== curAddr + cur.length || a % REC === 0)) { flush(); cur = []; }
+      if (!cur.length) curAddr = a; cur.push(c.d[i]); } }
+  flush(); lines.push(...img.extra); lines.push(':00000001FF');
+  const out = lines.join(img.nl) + img.nl; return img.lower ? out.toLowerCase() : out;
+}
+const ffLike = w => w[0] === 0xFF && w[1] === 0xFF && w[2] === 0xFF;
+
+/* ---------- operazioni ---------- */
+function parseNum(str, what) { const s = String(str).trim().replace(/^0x/i, '');
+  if (!/^[0-9a-fA-F]+$/.test(s)) throw new Error(t('e_num', what)); return parseInt(s, 16); }
+function makeOp(units, sStart, dStart, sEnd, sLen, gaps) {
+  const s = sStart, tt = dStart; let len;
+  if (sLen !== null) len = sLen; else { if (sEnd < s) throw new Error(t('e_range')); len = sEnd - s + (units === 'pc' ? 2 : 1); }
+  if (len <= 0) throw new Error(t('e_zero'));
+  if (units === 'pc') for (const [w, v] of [[t('src_start'), s], [t('dst_start'), tt], [t('by_len'), len]]) if (v % 2) throw new Error(t('e_odd', w));
+  const k = units === 'pc' ? 2 : 1;
+  return {units, s, t: tt, len, bs: k * s, bt: k * tt, blen: k * len, gaps};
+}
+const lastOf = (op, a) => a + op.len - (op.units === 'pc' ? 2 : 1);
+function applyOp(src, dst, op, same) {
+  const unit = op.units === 'pc' ? 4 : 1, st = {src_data: 0, src_empty: 0, dst_data: 0, changed: 0, cleared: 0};
+  for (let k = 0; k < op.blen; k += unit) {
+    const sv = [], dv = [];
+    for (let i = 0; i < unit; i++) { sv.push(src.get(op.bs + k + i)); dv.push(dst.get(op.bt + k + i)); }
+    const hasSrc = sv.some(x => x !== null), sw = sv.map(x => x === null ? 0xFF : x), dw = dv.map(x => x === null ? 0xFF : x);
+    if (hasSrc && !(unit === 4 && ffLike(sw))) st.src_data++; else st.src_empty++;
+    const dstHad = dv.some(x => x !== null) && !(unit === 4 && ffLike(dw)); if (dstHad) st.dst_data++;
+    for (let i = 0; i < unit; i++) { if (sv[i] !== null) dst.set(op.bt + k + i, sv[i]); else if (op.gaps === 'clear') dst.clear(op.bt + k + i); }
+    const nv = []; for (let i = 0; i < unit; i++) nv.push(dst.get(op.bt + k + i));
+    if (nv.some((x, i) => x !== dv[i])) { st.changed++; if (dstHad && !nv.some(x => x !== null)) st.cleared++; }
+  }
+  const warns = [];
+  if (!st.src_data) warns.push('w_empty_src');
+  if (op.units === 'pc' && (op.t % PAGE_PC || (op.t + op.len) % PAGE_PC)) warns.push('w_page');
+  if (op.units === 'byte' && (op.bs % 4 || op.bt % 4 || op.blen % 4)) warns.push('w_align4');
+  if (same && op.bs < op.bt + op.blen && op.bt < op.bs + op.blen) warns.push('w_overlap');
+  return {st, warns};
+}
+
+/* ---------- stato ---------- */
+let SRC = null, DST = null, SAME = false, UNITS = 'pc', OPS = [], RES = null, RES_STATS = [], WRITTEN = [], CUR = null, CUR_ERR = null;
+let rowSpan = 0x800, snapG = 2;
+const unitAddr = () => UNITS === 'pc' ? 2 : 1;           /* passo di indirizzo di una unità (parola o byte) */
+const unitBytes = () => UNITS === 'pc' ? 4 : 1;          /* byte del .hex per unità */
+const LIMIT = () => UNITS === 'pc' ? 0x800000 : 0x1000000; /* oltre: config e aree speciali, non disegnate */
+const dstImg = () => SAME ? SRC : DST;
+
+function recompute() {
+  RES = null; RES_STATS = []; WRITTEN = [];
+  if (!SRC || !dstImg()) return;
+  RES = dstImg().clone();
+  for (const op of OPS) { RES_STATS.push(applyOp(SRC, RES, op, SAME)); WRITTEN.push([op.t, op.t + op.len]); }
+}
+function readForm() {
+  CUR = null; CUR_ERR = null;
+  try {
+    const sv = $('sStart').value.trim(), dv = $('dStart').value.trim();
+    if (!sv || !dv) return;
+    const mode = document.querySelector('input[name=em]:checked').value;
+    const ev = $('sEnd').value.trim(), lv = $('sLen').value.trim();
+    if (mode === 'end' && !ev) return; if (mode === 'len' && !lv) return;
+    CUR = makeOp(UNITS, parseNum(sv, t('src_start')), parseNum(dv, t('dst_start')),
+      mode === 'end' ? parseNum(ev, t('by_end')) : null, mode === 'len' ? parseNum(lv, t('by_len')) : null, $('gaps').value);
+  } catch (e) { CUR_ERR = e.message; }
+}
+
+/* ---------- aree con dati ---------- */
+const DU_CACHE = new WeakMap(), PF_CACHE = new WeakMap();
+function dataUnits(img) {           /* elenco ordinato delle unità (indice) con dati */
+  const ub = unitBytes(), hit = DU_CACHE.get(img); if (hit && hit.ub === ub) return hit.out;
+  const out = []; DU_CACHE.set(img, {ub, out});
+  for (const k of img.keys()) { const c = img.ch.get(k), base = k * CH;
+    for (let i = 0; i < CH; i += ub) { let has = false, w = [];
+      for (let j = 0; j < ub; j++) { if (c.m[i + j]) has = true; w.push(c.m[i + j] ? c.d[i + j] : 0xFF); }
+      if (has && !(ub === 4 && ffLike(w))) out.push((base + i) / ub); } }
+  return out;
+}
+function areasOf(img) { const u = dataUnits(img), ua = unitAddr(), ranges = [];
+  for (const x of u) { const last = ranges[ranges.length - 1]; if (last && x - last[1] <= 8) last[1] = x + 1; else ranges.push([x, x + 1]); }
+  return {count: u.length, ranges: ranges.map(([a, b]) => [a * ua, b * ua])}; }
+function renderFile(which) {
+  const img = which === 'src' ? SRC : (SAME ? null : DST), info = $(which === 'src' ? 'infoSrc' : 'infoDst'), box = $(which === 'src' ? 'areasSrc' : 'areasDst');
+  if (which === 'dst' && SAME) { info.textContent = SRC ? SRC.name : ''; box.innerHTML = ''; return; }
+  if (!img) { info.textContent = t('nofile'); box.innerHTML = ''; return; }
+  const ar = areasOf(img);
+  info.innerHTML = `<span class="name">${esc(img.name)}</span><br>` + esc(t('info', fi(img.records), fi(img.byteCount()), fi(ar.count), t(UNITS === 'pc' ? 'u_words' : 'u_bytes')));
+  const max = 40, step = unitAddr();
+  box.innerHTML = `<div>${esc(t('areas'))}</div>` + ar.ranges.slice(0, max).map(([a, b]) =>
+    `<a data-a="${a}" data-b="${b - step}">${hx(a)}–${hx(b - step)}</a>`).join('') + (ar.ranges.length > max ? ' ' + esc(t('areas_more', ar.ranges.length - max)) : '');
+}
+$('areasSrc').addEventListener('click', ev => { const a = ev.target.closest('a[data-a]'); if (!a) return;
+  $('sStart').value = hx(+a.dataset.a); $('sEnd').value = hx(+a.dataset.b); setMode('end'); update(); });
+$('areasDst').addEventListener('click', ev => { const a = ev.target.closest('a[data-a]'); if (!a) return; $('dStart').value = hx(+a.dataset.a); update(); });
+
+/* ---------- modulo e lista ---------- */
+function setMode(m) { document.querySelector(`input[name=em][value=${m}]`).checked = true; }
+function renderForm() {
+  const calc = $('opCalc'), msgs = [];
+  if (!SRC || !dstImg()) msgs.push(['err', t('e_nofile')]);
+  if (CUR_ERR) msgs.push(['err', CUR_ERR]);
+  if (CUR) {
+    const a = `${hx(CUR.s)}–${hx(lastOf(CUR, CUR.s))}`, b = `${hx(CUR.t)}–${hx(lastOf(CUR, CUR.t))}`;
+    let txt = UNITS === 'pc' ? t('calc_pc', a, b, fi(CUR.len / 2), '0x' + CUR.len.toString(16).toUpperCase(), fi(CUR.len / 2 * 3), fi(CUR.blen)) : t('calc_byte', a, b, fi(CUR.blen));
+    if (RES) { const r = applyOp(SRC, RES.clone(), CUR, SAME);
+      txt += '\n' + t('calc_stats', fi(r.st.src_data), fi(r.st.src_empty), t(UNITS === 'pc' ? 'u_words' : 'u_bytes'), fi(r.st.dst_data), fi(r.st.changed));
+      r.warns.forEach(w => msgs.push(['warn', t(w)])); }
+    calc.innerText = txt;
+    if (document.querySelector('input[name=em]:checked').value === 'end') $('sLen').value = '0x' + CUR.len.toString(16).toUpperCase();
+    else $('sEnd').value = hx(lastOf(CUR, CUR.s));
+  } else calc.textContent = '';
+  $('opMsgs').innerHTML = msgs.map(([c, m]) => `<li class="${c}">${esc(m)}</li>`).join('');
+  $('btnAdd').disabled = !(CUR && RES);
+}
+function renderList() {
+  const box = $('opsBox'), u = t(UNITS === 'pc' ? 'u_words' : 'u_bytes');
+  if (!OPS.length) box.innerHTML = `<div class="empty">${esc(t('list_empty'))}</div>`;
+  else box.innerHTML = `<table><tr><th>${t('c_n')}</th><th>${t('c_src')}</th><th>${t('c_dst')}</th><th class="n">${t('c_size')}</th><th>${t('c_gaps')}</th><th class="n">${t('c_changed')}</th><th class="n">${t('c_cleared')}</th><th></th></tr>` +
+    OPS.map((op, i) => { const r = RES_STATS[i];
+      return `<tr class="click" data-i="${i}"><td>${i + 1}</td><td class="a">${hx(op.s)}–${hx(lastOf(op, op.s))}</td><td class="a">${hx(op.t)}–${hx(lastOf(op, op.t))}</td>
+      <td class="n">${fi(op.units === 'pc' ? op.len / 2 : op.len)} ${esc(u)}</td><td>${esc(t('gs_' + op.gaps))}</td>
+      <td class="n">${r ? fi(r.st.changed) : ''}</td><td class="n">${r ? fi(r.st.cleared) : ''}</td>
+      <td><button data-rm="${i}">${esc(t('remove'))}</button></td></tr>`; }).join('') + '</table>';
+  const ws = new Set(); RES_STATS.forEach(r => r.warns.forEach(w => ws.add(w)));
+  $('btnHex').disabled = !RES || !OPS.length; $('btnJson').disabled = !OPS.length; $('btnClear').disabled = !OPS.length;
+  $('units').disabled = OPS.length > 0; $('units').title = OPS.length ? t('units_locked') : '';
+}
+$('opsBox').addEventListener('click', ev => {
+  const rm = ev.target.closest('button[data-rm]');
+  if (rm) { OPS.splice(+rm.dataset.rm, 1); recompute(); update(); return; }
+  const tr = ev.target.closest('tr[data-i]'); if (!tr) return; const op = OPS[+tr.dataset.i];
+  $('sStart').value = hx(op.s); $('sEnd').value = hx(lastOf(op, op.s)); $('dStart').value = hx(op.t); $('gaps').value = op.gaps; setMode('end'); update();
+});
+$('btnAdd').onclick = () => { if (!CUR) return; OPS.push(CUR); recompute(); update(); };
+$('btnClear').onclick = () => { OPS = []; recompute(); update(); };
+function download(name, text, type) { const blob = new Blob([text], {type}); const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+const stem = n => (n || 'out').replace(/\.[^.]*$/, '');
+$('btnHex').onclick = () => { if (!RES) return; const name = stem(dstImg().name) + '_patched.hex';
+  download(name, hexText(RES), 'text/plain'); $('listMsgs').innerHTML = `<li>${esc(t('hex_saved', name))}</li>`; };
+$('btnJson').onclick = () => {
+  const data = {units: UNITS, operations: OPS.map(op => ({src_start: hx(op.s), src_end: hx(lastOf(op, op.s)), dst_start: hx(op.t), gaps: op.gaps}))};
+  download(stem(dstImg() ? dstImg().name : 'hexcopy') + '_ops.json', JSON.stringify(data, null, 2) + '\n', 'application/json'); };
+$('btnLoad').onclick = () => $('fileOps').click();
+$('fileOps').onchange = async ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  try { const data = JSON.parse(await f.text());
+    if (!data || !Array.isArray(data.operations) || !['pc', 'byte', undefined].includes(data.units)) throw new Error('{"units": "pc"|"byte", "operations": [...]}');
+    const units = data.units || 'pc', ops = data.operations.map((o, i) => {
+      if (!o || o.src_start === undefined || o.dst_start === undefined || (o.src_end === undefined && o.length === undefined)) throw new Error('#' + (i + 1));
+      const n = v => typeof v === 'number' ? v : (/^0x/i.test(String(v).trim()) ? parseNum(v, '#' + (i + 1)) : (/^\d+$/.test(String(v).trim()) ? parseInt(v, 10) : parseNum(v, '#' + (i + 1))));
+      const g = o.gaps || 'clear'; if (!['clear', 'keep'].includes(g)) throw new Error('#' + (i + 1) + ' gaps');
+      return makeOp(units, n(o.src_start), n(o.dst_start), o.src_end !== undefined ? n(o.src_end) : null, o.length !== undefined ? n(o.length) : null, g); });
+    UNITS = units; OPS = ops; recompute(); renderStatic(); update();
+    $('listMsgs').innerHTML = `<li>${esc(t('ops_loaded', ops.length))}</li>`;
+  } catch (e) { $('listMsgs').innerHTML = `<li class="err">${esc(t('e_ops', e.message))}</li>`; } };
+
+/* ---------- file ---------- */
+async function loadFile(f, which) {
+  try { const img = parseHex(await f.text(), f.name);
+    if (which === 'src') SRC = img; else DST = img;
+    $('listMsgs').innerHTML = '';
+  } catch (e) { $('listMsgs').innerHTML = `<li class="err">${esc(e.message)}</li>`; }
+  recompute(); update(); }
+$('fileSrc').onchange = ev => { if (ev.target.files[0]) loadFile(ev.target.files[0], 'src'); };
+$('fileDst').onchange = ev => { if (ev.target.files[0]) loadFile(ev.target.files[0], 'dst'); };
+$('sameChk').onchange = ev => { SAME = ev.target.checked; $('fileDst').disabled = SAME; recompute(); update(); };
+for (const [box, which] of [['dropSrc', 'src'], ['dropDst', 'dst']]) { const el = $(box);
+  el.addEventListener('dragover', ev => { ev.preventDefault(); el.classList.add('over'); });
+  el.addEventListener('dragleave', () => el.classList.remove('over'));
+  el.addEventListener('drop', ev => { ev.preventDefault(); el.classList.remove('over'); const f = ev.dataTransfer.files[0]; if (f) loadFile(f, which); }); }
+$('units').onchange = ev => { UNITS = ev.target.value; snapG = unitAddr(); rowSpan = UNITS === 'pc' ? 0x800 : 0x1000; renderStatic(); update(); };
+['sStart', 'sEnd', 'sLen', 'dStart'].forEach(id => $(id).addEventListener('input', update));
+document.querySelectorAll('input[name=em]').forEach(r => r.addEventListener('change', update));
+$('gaps').onchange = update;
+
+/* ---------- mappe ---------- */
+const css = () => { const s = getComputedStyle(document.documentElement), o = {};
+  ['ink2', 'data', 'written', 'sel', 'selsoft', 'empty', 'surface'].forEach(k => o[k] = s.getPropertyValue('--' + k).trim()); return o; };
+function extent() {
+  let e = 0; const lim = LIMIT(), ua = unitAddr();
+  for (const img of [SRC, dstImg(), RES]) if (img) { const u = dataUnits(img); for (let i = u.length - 1; i >= 0; i--) { const a = (u[i] + 1) * ua; if (a <= lim) { e = Math.max(e, a); break; } } }
+  for (const op of OPS.concat(CUR ? [CUR] : [])) for (const a of [op.s + op.len, op.t + op.len]) if (a <= lim) e = Math.max(e, a);
+  try { const fe = $('flashEnd').value.trim(); if (fe) e = Math.max(e, Math.min(lim, parseNum(fe, 'flash'))); } catch (x) {}
+  return Math.max(rowSpan, Math.ceil(e / rowSpan) * rowSpan);
+}
+function prefixOf(img, n, mask) {   /* somma cumulativa delle unità con dati (opzionale: solo dentro mask) */
+  if (!img) return new Int32Array(n + 1); const ub = unitBytes();
+  const hit = !mask && PF_CACHE.get(img); if (hit && hit.ub === ub && hit.n === n) return hit.p;
+  const p = new Int32Array(n + 1); if (!mask) PF_CACHE.set(img, {ub, n, p});
+  for (let u = 0; u < n; u++) { let has = false; const w = [];
+    for (let j = 0; j < ub; j++) { const v = img.get(u * ub + j); if (v !== null) has = true; w.push(v === null ? 0xFF : v); }
+    const ok = has && !(ub === 4 && ffLike(w)) && (!mask || mask[u]); p[u + 1] = p[u] + (ok ? 1 : 0); }
+  return p; }
+let MAPS = {};
+function buildMaps() {
+  const E = extent(), n = E / unitAddr(), ua = unitAddr();
+  const mask = new Uint8Array(n); for (const [a, b] of WRITTEN) for (let u = Math.floor(a / ua); u < Math.min(n, Math.ceil(b / ua)); u++) mask[u] = 1;
+  MAPS = {E, n, src: prefixOf(SRC, n), dst: prefixOf(RES || dstImg(), n), wr: RES ? prefixOf(RES, n, mask) : new Int32Array(n + 1)};
+}
+function geom(cv) { const W = Math.max(300, cv.parentElement.clientWidth), gut = 62, rowH = 10, gap = 2, top = 4, rows = MAPS.E / rowSpan;
+  return {W, gut, rowH, gap, top, rows, plotW: W - gut - 4, H: top * 2 + rows * (rowH + gap)}; }
+function drawMap(cv, which) {
+  const C = css(), G = geom(cv), ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1; cv._g = G;
+  cv.width = G.W * dpr; cv.height = G.H * dpr; cv.style.width = G.W + 'px'; cv.style.height = G.H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, G.W, G.H);
+  ctx.font = '10px ui-monospace,Consolas,monospace'; ctx.textBaseline = 'middle'; ctx.fillStyle = C.ink2;
+  const step = G.rows > 120 ? 4 : 2, ua = unitAddr(), P = which === 'src' ? MAPS.src : MAPS.dst, Wr = MAPS.wr;
+  for (let r = 0; r < G.rows; r += step) ctx.fillText(hx(r * rowSpan), 4, G.top + r * (G.rowH + G.gap) + G.rowH / 2 + 0.5);
+  const uPerRow = rowSpan / ua;
+  const cs = CUR ? (which === 'src' ? CUR.s : CUR.t) / ua : -1, ce = CUR ? cs + CUR.len / ua : -1;
+  for (let r = 0; r < G.rows; r++) { const y = G.top + r * (G.rowH + G.gap);
+    ctx.fillStyle = C.empty; ctx.fillRect(G.gut, y, G.plotW, G.rowH);
+    let runC = null, runX = 0;
+    const put = (x, c) => { if (c !== runC) { if (runC) { ctx.fillStyle = runC; ctx.fillRect(G.gut + runX, y, x - runX, G.rowH); } runC = c; runX = x; } };
+    for (let x = 0; x < G.plotW; x++) {
+      const u0 = r * uPerRow + Math.floor(x * uPerRow / G.plotW), u1 = Math.max(u0 + 1, r * uPerRow + Math.floor((x + 1) * uPerRow / G.plotW));
+      const inSel = u0 < ce && u1 > cs, has = P[u1] - P[u0] > 0;
+      let c = null; if (inSel) c = has ? C.sel : C.selsoft; else if (has) c = (which === 'dst' && Wr[u1] - Wr[u0] > 0) ? C.written : C.data;
+      put(x, c); }
+    put(G.plotW, null); }
+  if (CUR) { const a0 = which === 'src' ? CUR.s : CUR.t; outline(ctx, G, a0, a0 + CUR.len, C.sel); }
+}
+function outline(ctx, G, a0, a1, color) { if (a0 >= MAPS.E) return; ctx.save(); ctx.fillStyle = color;
+  const mark = a => { a = Math.min(a, MAPS.E); const r = Math.min(G.rows - 1, Math.floor(a / rowSpan)), x = G.gut + (a - r * rowSpan) / rowSpan * G.plotW;
+    ctx.fillRect(Math.min(x, G.gut + G.plotW) - 1, G.top + r * (G.rowH + G.gap) - 1, 2, G.rowH + 2); };
+  mark(a0); mark(a1); ctx.restore(); }
+function drawMaps() { buildMaps(); drawMap($('mapSrc'), 'src'); drawMap($('mapDst'), 'dst'); }
+function addrAt(cv, ev) { const G = cv._g; if (!G) return -1; const b = cv.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+  const r = Math.floor((y - G.top) / (G.rowH + G.gap)); if (r < 0 || r >= G.rows || x < G.gut || x > G.gut + G.plotW) return -1;
+  const ua = unitAddr(); return r * rowSpan + Math.floor((x - G.gut) / G.plotW * rowSpan / ua) * ua; }
+let drag = null;
+$('mapSrc').addEventListener('mousedown', ev => { const a = addrAt($('mapSrc'), ev); if (a < 0) return; drag = a; selectSrc(a, a); ev.preventDefault(); });
+addEventListener('mousemove', ev => { if (drag === null) return; const a = addrAt($('mapSrc'), ev); if (a >= 0) selectSrc(drag, a); });
+addEventListener('mouseup', () => { drag = null; });
+function selectSrc(a, b) { const ua = unitAddr(), lo = Math.min(a, b), hi = Math.max(a, b);
+  const s = Math.floor(lo / snapG) * snapG, eEx = Math.ceil((hi + ua) / snapG) * snapG;
+  $('sStart').value = hx(s); $('sEnd').value = hx(eEx - ua); setMode('end'); update(); }
+$('mapDst').addEventListener('mousedown', ev => { const a = addrAt($('mapDst'), ev); if (a < 0) return; $('dStart').value = hx(Math.floor(a / snapG) * snapG); update(); });
+for (const [id, which] of [['mapSrc', 'src'], ['mapDst', 'dst']]) {
+  const cv = $(id), tip = $('tip');
+  cv.addEventListener('mousemove', ev => { const a = addrAt(cv, ev); if (a < 0) { tip.style.display = 'none'; return; }
+    const img = which === 'src' ? SRC : (RES || dstImg()); let h = `<b>${hx(a)}</b>`;
+    if (img) { const ub = unitBytes(), b0 = a * (UNITS === 'pc' ? 2 : 1), v = []; let has = false;
+      for (let j = 0; j < ub; j++) { const x = img.get(b0 + j); if (x !== null) has = true; v.push(x === null ? 0xFF : x); }
+      h += has ? ` <span class="k">${esc(t('tip_data'))}</span> 0x${(UNITS === 'pc' ? [v[2], v[1], v[0]] : [v[0]]).map(h2).join('')}` : ` <span class="k">${esc(t('tip_empty'))}</span>`; }
+    tip.innerHTML = h; tip.style.display = 'block'; tip.style.left = (ev.clientX + 14) + 'px'; tip.style.top = (ev.clientY + 14) + 'px'; });
+  cv.addEventListener('mouseleave', () => tip.style.display = 'none');
+}
+$('rowspan').onchange = ev => { rowSpan = +ev.target.value; drawMaps(); };
+$('snap').onchange = ev => { snapG = +ev.target.value; };
+$('flashEnd').addEventListener('input', () => drawMaps());
+addEventListener('resize', drawMaps);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawMaps);
+
+/* ---------- testi e aggiornamento ---------- */
+function renderStatic() {
+  document.documentElement.lang = L; document.title = t('title');
+  document.querySelectorAll('#langs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === L ? 'true' : 'false'));
+  document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
+  $('units').innerHTML = ['pc', 'byte'].map(u => `<option value="${u}"${u === UNITS ? ' selected' : ''}>${esc(t('u_' + u))}</option>`).join('');
+  $('gaps').innerHTML = ['clear', 'keep'].map(g => `<option value="${g}">${esc(t('g_' + g))}</option>`).join('');
+  const rows = UNITS === 'pc' ? [0x400, 0x800, 0x1000, 0x2000] : [0x800, 0x1000, 0x2000, 0x4000];
+  if (!rows.includes(rowSpan)) rowSpan = rows[1];
+  $('rowspan').innerHTML = rows.map(v => `<option value="${v}"${v === rowSpan ? ' selected' : ''}>0x${v.toString(16).toUpperCase()}</option>`).join('');
+  const snaps = UNITS === 'pc' ? [[2, t('s_unit_pc')], [0x100, '0x100'], [0x800, t('s_page')]] : [[1, t('s_unit_b')], [0x100, '0x100'], [0x1000, '0x1000']];
+  if (!snaps.some(s => s[0] === snapG)) snapG = snaps[0][0];
+  $('snap').innerHTML = snaps.map(([v, l]) => `<option value="${v}"${v === snapG ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  const sw = v => `<span class="sw" style="background:var(--${v})"></span>`;
+  $('legend').innerHTML = [['data', 'lg_data'], ['written', 'lg_written'], ['sel', 'lg_sel'], ['selsoft', 'lg_selsoft'], ['empty', 'lg_empty']].map(([v, k]) => `<span>${sw(v)}${esc(t(k))}</span>`).join('');
+  $('hMapSrc').textContent = t('map_src'); $('hMapDst').textContent = t('map_dst');
+}
+function update() { const g = $('gaps').value; readForm(); renderFile('src'); renderFile('dst'); renderForm(); renderList(); drawMaps(); if (g) $('gaps').value = g; }
+$('langs').addEventListener('click', ev => { const b = ev.target.closest('button[data-l]'); if (!b) return; L = b.dataset.l;
+  try { localStorage.setItem('flashmap.lang', L); } catch (e) {} const g = $('gaps').value; renderStatic(); $('gaps').value = g; update(); });
+renderStatic(); update();
+</script>
+</body>
+</html>
