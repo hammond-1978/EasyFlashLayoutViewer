@@ -72,7 +72,7 @@ import struct
 import sys
 import xml.etree.ElementTree as ET
 
-VERSION = "1.7"
+VERSION = "1.8"
 LANGS = ("it", "en", "de")
 LANG = "it"             # lingua dei messaggi a terminale (impostata da --lang)
 
@@ -239,6 +239,9 @@ MSG = {
     "c_cat": ("Categoria", "Category", "Kategorie"),
     "c_pflash": ("% flash", "% flash", "% Flash"),
     "c_pused": ("% usato", "% used", "% belegt"),
+    "c_ppage": ("% pag.", "% page", "% Seite"),
+    "e_page": ("--page deve essere un numero pari maggiore di zero (unità PC)", "--page must be an even number greater than zero (PC units)",
+               "--page muss eine gerade Zahl größer als null sein (PC-Einheiten)"),
     "c_mods": ("Moduli più pesanti", "Heaviest modules", "Schwerste Module"),
     "c_syms": ("Simboli più grossi", "Largest symbols", "Größte Symbole"),
     "c_addr": ("addr", "addr", "Adr."),
@@ -1921,6 +1924,12 @@ def device_name(p):
     return p
 
 
+def page_pct(nbytes, lang=None):
+    """Dimensione come percentuale di una pagina di erase (100% = una pagina intera)."""
+    v = 100.0 * nbytes / b3(PAGE)
+    return (Pct(v).fmt(lang or LANG) if v < 100 else fmt_int(round(v), lang) + "%")
+
+
 def print_summary(M, top):
     T = M["totals"]
     mp = M["mp"]
@@ -1937,28 +1946,30 @@ def print_summary(M, top):
                                          L("c_free_d", max=T["maxfree"], pages=T["free_pages"], page="%X" % T["page"])))
     print("%-17s %10s %s   (%s)" % (L("c_reserved"), fmt_int(T["reserved"]), bw, L("c_reserved_d")))
     print()
-    print("%-32s %12s %9s" % (L("c_cat"), bw, L("c_pflash")))
+    print("%-32s %12s %9s %9s" % (L("c_cat"), bw, L("c_pflash"), L("c_ppage")))
     for i, cid in enumerate(CAT_IDS):
         n = M["cat_words"][i] * 3
         if n and cid != "unmapped":
-            print("%-32s %12s %9s" % (L("cat_" + cid), fmt_int(n), pc(n, T["flash"])))
+            print("%-32s %12s %9s %9s" % (L("cat_" + cid), fmt_int(n), pc(n, T["flash"]), page_pct(n)))
     print()
-    print("%-54s %12s %9s" % (L("c_mods"), bw, L("c_pused")))
+    print("%-54s %12s %9s %9s" % (L("c_mods"), bw, L("c_pused"), L("c_ppage")))
     for m in sorted(M["mods"], key=lambda m: -m["bytes"])[:top]:
         if m["bytes"]:
-            print("%-54s %12s %9s" % (_console_mod(m)[:54], fmt_int(m["bytes"]), pc(m["bytes"], max(1, T["used"]))))
+            print("%-54s %12s %9s %9s" % (_console_mod(m)[:54], fmt_int(m["bytes"]), pc(m["bytes"], max(1, T["used"])),
+                                          page_pct(m["bytes"])))
     print()
-    print("%-36s %-8s %12s  %s" % (L("c_syms"), L("c_addr"), bw, L("c_module")))
+    print("%-36s %-8s %12s %9s  %s" % (L("c_syms"), L("c_addr"), bw, L("c_ppage"), L("c_module")))
     for s in sorted(M["symbols"], key=lambda s: -s["size"])[:top]:
-        print("%-36s 0x%06X %11s%s  %s" % (s["name"][:36], s["addr"], fmt_int(b3(s["size"])), "~" if s["est"] else " ",
-                                          _console_mod(M["mods"][s["mod"]])[:40]))
+        print("%-36s 0x%06X %11s%s %9s  %s" % (s["name"][:36], s["addr"], fmt_int(b3(s["size"])), "~" if s["est"] else " ",
+                                               page_pct(b3(s["size"])), _console_mod(M["mods"][s["mod"]])[:40]))
     if M.get("groups"):
         G = M["groups"]["macro"]
         agg = collect(M, G["leaf"], G["gap"])
         print()
-        print("%-44s %12s %9s" % (L("c_macro"), bw, L("c_pused")))
+        print("%-44s %12s %9s %9s" % (L("c_macro"), bw, L("c_pused"), L("c_ppage")))
         for gi, e in sorted(agg.items(), key=lambda kv: -kv[1]["bytes"]):
-            print("%-44s %12s %9s" % (G["labels"][gi][LANG][:44], fmt_int(e["bytes"]), pc(e["bytes"], max(1, T["used"]))))
+            print("%-44s %12s %9s %9s" % (G["labels"][gi][LANG][:44], fmt_int(e["bytes"]), pc(e["bytes"], max(1, T["used"])),
+                                          page_pct(e["bytes"])))
     warns = [t for lvl, t in M["diag"] if lvl == "warn"]
     if warns:
         print()
@@ -2216,6 +2227,9 @@ it: {
   k_maxfree: "Buco libero più grande", k_maxfree_d: "{0} pagine da {1} istruzioni del tutto libere",
   k_hex: "Programmato nell'HEX", k_hex_d: "parole con contenuto diverso da 0xFF",
   h_over: "Occupazione dell'intera flash", c_cat: "Categoria", c_bytes: "byte", c_pflash: "% flash", c_pused: "% occupato",
+  c_ppage: "% pagina", c_npages: "pagine", sel_pages: "{0} di una pagina · {1} pagine toccate",
+  tt_ppage: "Dimensione rispetto a una pagina di erase ({0} unità PC = {1} parole = {2} byte): 100% è una pagina intera",
+  tt_npages: "Pagine di erase in cui l'elemento ha almeno una parola",
   h_map: "Mappa della flash", row_a: "Una riga =", row_b: "indirizzi PC", one_page: "(una pagina)",
   map_help: "Passa il mouse per il dettaglio, clic per evidenziare un simbolo o un blocco.",
   sel_clear: "Togli evidenziazione", sel_blocks: "in {0} blocchi", sel_from: "da {0}", sel_block: "Blocco {0}", sel_module: "Modulo {0}",
@@ -2247,6 +2261,9 @@ en: {
   k_maxfree: "Largest free hole", k_maxfree_d: "{0} pages of {1} instructions completely free",
   k_hex: "Programmed in the HEX", k_hex_d: "words holding something other than 0xFF",
   h_over: "Usage of the whole flash", c_cat: "Category", c_bytes: "bytes", c_pflash: "% flash", c_pused: "% of used",
+  c_ppage: "% page", c_npages: "pages", sel_pages: "{0} of a page · {1} pages touched",
+  tt_ppage: "Size relative to one erase page ({0} PC units = {1} words = {2} bytes): 100% is a full page",
+  tt_npages: "Erase pages in which the item has at least one word",
   h_map: "Flash map", row_a: "One row =", row_b: "PC addresses", one_page: "(one page)",
   map_help: "Hover for details, click to highlight a symbol or a block.",
   sel_clear: "Clear highlight", sel_blocks: "in {0} blocks", sel_from: "from {0}", sel_block: "Block {0}", sel_module: "Module {0}",
@@ -2278,6 +2295,9 @@ de: {
   k_maxfree: "Größte freie Lücke", k_maxfree_d: "{0} Seiten zu {1} Befehlen vollständig frei",
   k_hex: "Im HEX programmiert", k_hex_d: "Worte mit anderem Inhalt als 0xFF",
   h_over: "Belegung des gesamten Flash", c_cat: "Kategorie", c_bytes: "Byte", c_pflash: "% Flash", c_pused: "% vom Belegten",
+  c_ppage: "% Seite", c_npages: "Seiten", sel_pages: "{0} einer Seite · {1} Seiten berührt",
+  tt_ppage: "Größe im Verhältnis zu einer Löschseite ({0} PC-Einheiten = {1} Worte = {2} Byte): 100 % ist eine ganze Seite",
+  tt_npages: "Löschseiten, in denen das Element mindestens ein Wort hat",
   h_map: "Flash-Karte", row_a: "Eine Zeile =", row_b: "PC-Adressen", one_page: "(eine Seite)",
   map_help: "Maus darüber für Details, Klick hebt ein Symbol oder einen Block hervor.",
   sel_clear: "Hervorhebung aufheben", sel_blocks: "in {0} Blöcken", sel_from: "ab {0}", sel_block: "Block {0}", sel_module: "Modul {0}",
@@ -2331,6 +2351,19 @@ function findSym(addr) { let lo = 0, hi = syms.length - 1, best = -1; while (lo 
 function inHex(addr) { const h = D.hexRuns; let lo = 0, hi = h.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1;
   if (addr < h[m][0]) hi = m - 1; else if (addr >= h[m][0] + h[m][1]) lo = m + 1; else return true; } return false; }
 const modById = {}; D.mods.forEach(m => modById[m.i] = m);
+/* pagine di erase: dimensione in % di una pagina e numero di pagine toccate */
+const PG = D.meta.page, PG_BYTES = b3(PG);
+const ppg = bytes => { const v = 100 * bytes / PG_BYTES; return (v < 100 ? v.toFixed(1).replace('.', L === 'en' ? '.' : ',') : fi(v)) + '%'; };
+function pagesTouched(ranges) { const s = new Set();
+  for (const [a0, a1] of ranges) { if (a1 <= a0) continue; for (let p = Math.floor(a0 / PG); p <= Math.floor((a1 - 1) / PG); p++) s.add(p); }
+  return s.size; }
+const MOD_RANGES = new Map(), CAT_RANGES = new Map();
+for (const r of runs) { const push = (m, k) => { let a = m.get(k); if (!a) m.set(k, a = []); const l = a[a.length - 1];
+    if (l && l[1] === r[0]) l[1] = r[0] + r[1]; else a.push([r[0], r[0] + r[1]]); };
+  if (r[3] >= 0) push(MOD_RANGES, D.leaves[r[3]][1]); push(CAT_RANGES, r[2]); }
+const tipOf = k => k === 'tt_ppage' ? t('tt_ppage', '0x' + PG.toString(16).toUpperCase(), fi(PG / 2), fi(PG_BYTES)) : t(k);
+const thPages = () => `<th class="n" title="${esc(tipOf('tt_ppage'))}">${t('c_ppage')}</th><th class="n" title="${esc(tipOf('tt_npages'))}">${t('c_npages')}</th>`;
+const tdPages = (bytes, ranges) => `<td class="n">${ppg(bytes)}</td><td class="n">${fi(pagesTouched(ranges))}</td>`;
 
 /* ---------- intestazione, KPI, barra, categorie ---------- */
 function renderHead() {
@@ -2351,9 +2384,9 @@ function renderOver() {
   const shown = CATS.map((c, i) => ({...c, i})).filter(c => c.bytes > 0 && c.i !== UNMAPPED);
   $('obar').innerHTML = shown.map(c => `<div title="${esc(catLabel(c.i))}: ${sz(c.bytes)} ${un()}" class="${c.i === HEXONLY ? 'hx' : ''}"
      style="flex:${c.bytes} 0 0;${c.i === HEXONLY ? '' : 'background:var(--c' + c.i + ')'}"></div>`).join('');
-  $('cattab').innerHTML = `<tr><th>${t('c_cat')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th><th class="n">${t('c_pused')}</th></tr>` +
+  $('cattab').innerHTML = `<tr><th>${t('c_cat')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th><th class="n">${t('c_pused')}</th>${thPages()}</tr>` +
     shown.map(c => `<tr><td>${swatch(c.i)}${esc(catLabel(c.i))}</td><td class="n">${sz(c.bytes)}</td><td class="n">${pct(c.bytes, T.flash)}</td>
-      <td class="n">${(c.i <= 8 || c.i === HEXONLY) ? pct(c.bytes, T.used) : ''}</td></tr>`).join('');
+      <td class="n">${(c.i <= 8 || c.i === HEXONLY) ? pct(c.bytes, T.used) : ''}</td>${tdPages(c.bytes, CAT_RANGES.get(c.i) || [])}</tr>`).join('');
   renderLegend();
 }
 
@@ -2419,7 +2452,8 @@ cv.addEventListener('click', ev => { const a = addrAt(ev); const i = a < 0 ? -1 
 function renderSel() { const bar = $('selbar'); if (!sel) { bar.style.display = 'none'; return; }
   const tot = sel.ranges.reduce((n, r) => n + r[1] - r[0], 0); bar.style.display = 'flex';
   $('seltxt').innerHTML = '<b>' + esc(sel.label()) + '</b> · ' + sz(b3(tot)) + ' ' + un() +
-    (sel.ranges.length > 1 ? ' ' + t('sel_blocks', sel.ranges.length) : '') + ' · ' + t('sel_from', hx(sel.ranges[0][0])); }
+    (sel.ranges.length > 1 ? ' ' + t('sel_blocks', sel.ranges.length) : '') + ' · ' + t('sel_from', hx(sel.ranges[0][0])) +
+    ' · ' + t('sel_pages', ppg(b3(tot)), fi(pagesTouched(sel.ranges))); }
 function select(s, scroll) { sel = s; renderSel();
   if (s && scroll) { const r = Math.floor(s.ranges[0][0] / rowSpan), y = cv.getBoundingClientRect().top + scrollY + G.top + r * (G.rowH + G.gap);
     scrollTo({top: Math.max(0, y - innerHeight / 3), behavior: 'smooth'}); }
@@ -2441,10 +2475,10 @@ function renderDiag() {
 /* ---------- layout ---------- */
 const layName = r => r.t === 'gap' ? catLabel(r.cat) : (r.n > 1 ? r.name + ' (' + t('n_sections', r.n) + ')' : r.name);
 function renderLayout() {
-  $('laytab').innerHTML = `<tr><th>${t('c_start')}</th><th>${t('c_end')}</th><th>${t('c_section')}</th><th>${t('c_region')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th>` +
+  $('laytab').innerHTML = `<tr><th>${t('c_start')}</th><th>${t('c_end')}</th><th>${t('c_section')}</th><th>${t('c_region')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th>${thPages()}` +
     (D.meta.hasHex ? `<th class="n">${t('c_blank')}</th>` : '') + '</tr>' +
     D.layout.map((r, i) => `<tr class="click ${r.t === 'gap' ? 'gap' : ''}" data-i="${i}"><td class="a">${hx(r.start)}</td><td class="a">${hx(r.end - 2)}</td>
-      <td>${swatch(r.cat)}${esc(layName(r))}</td><td>${esc(r.rcfg ? t('reg_config') : r.region)}</td><td class="n">${sz(r.bytes)}</td><td class="n">${pct(r.bytes, T.flash)}</td>
+      <td>${swatch(r.cat)}${esc(layName(r))}</td><td>${esc(r.rcfg ? t('reg_config') : r.region)}</td><td class="n">${sz(r.bytes)}</td><td class="n">${pct(r.bytes, T.flash)}</td>${tdPages(r.bytes, [[r.start, r.end]])}
       ${D.meta.hasHex ? `<td class="n">${r.blank ? sz(r.blank) : ''}</td>` : ''}</tr>`).join('');
 }
 $('laytab').addEventListener('click', ev => { const tr = ev.target.closest('tr[data-i]'); if (!tr) return; const r = D.layout[+tr.dataset.i];
@@ -2455,7 +2489,7 @@ function sortable(tab, cols, getRows, onRow, limit) { let key = cols.find(c => c
   function render() { let rows = getRows().slice(); const col = cols.find(c => c.k === key);
     rows.sort((a, b) => { const x = a[key], y = b[key]; return (col.num ? x - y : String(x).localeCompare(String(y))) * dir; });
     const total = rows.length; if (!all && limit && rows.length > limit) rows = rows.slice(0, limit);
-    tab.innerHTML = '<tr>' + cols.map(c => `<th class="s ${c.num ? 'n' : ''}" data-k="${c.k}">${esc(c.label === 'UNIT' ? un() : t(c.label))}${c.k === key ? (dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
+    tab.innerHTML = '<tr>' + cols.map(c => `<th class="s ${c.num ? 'n' : ''}" data-k="${c.k}"${c.tip ? ` title="${esc(tipOf(c.tip))}"` : ''}>${esc(c.label === 'UNIT' ? un() : t(c.label))}${c.k === key ? (dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
       rows.map((r, i) => `<tr class="click" data-i="${i}">` + cols.map(c => `<td class="${c.cls || (c.num ? 'n' : '')}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k])}</td>`).join('') + '</tr>').join('') +
       (total > rows.length ? `<tr><td colspan="${cols.length}"><button data-all="1">${esc(t('show_all', fi(total)))}</button></td></tr>` : '');
     tab._rows = rows; }
@@ -2466,14 +2500,15 @@ function sortable(tab, cols, getRows, onRow, limit) { let key = cols.find(c => c
 let modRows = [], symRows = [];
 function buildRows() {
   modRows = D.mods.map(m => ({...m, kindl: t('kind_' + m.kind) + (m.lib ? ' · ' + m.lib : ''), share: m.bytes / T.used,
-    why: m.wsym ? m.wsym + ' ← ' + (m.wref || t('link_root')) : ''}));
+    why: m.wsym ? m.wsym + ' ← ' + (m.wref || t('link_root')) : '', pp: m.bytes, pn: pagesTouched(MOD_RANGES.get(m.i) || [])}));
   symRows = D.syms.map(s => ({addr: s[0], pc: s[1], bytes: b3(s[1]), name: s[2], cat: s[3], catl: catLabel(s[3]), mod: (modById[s[4]] || {}).name || '',
-    kind: (modById[s[4]] || {}).kind, est: s[5], type: [s[6] === '-' ? '' : t('ty_' + s[6]), s[7] ? t('ty_static') : ''].filter(Boolean).join(' '), aliases: s[8], raw: s}));
+    kind: (modById[s[4]] || {}).kind, est: s[5], type: [s[6] === '-' ? '' : t('ty_' + s[6]), s[7] ? t('ty_static') : ''].filter(Boolean).join(' '), aliases: s[8], raw: s, pp: b3(s[1]), pn: pagesTouched([[s[0], s[0] + s[1]]])}));
 }
 const renderMods = sortable($('modtab'), [
   {k: 'name', label: 'c_module', cls: 'w', fmt: (v, r) => `<span title="${esc(r.full)}">${esc(v)}</span>`},
   {k: 'kindl', label: 'c_origin'},
   {k: 'bytes', label: 'UNIT', num: 1, def: 1, fmt: sz}, {k: 'share', label: 'c_pused', num: 1, fmt: v => pct(v, 1)},
+  {k: 'pp', label: 'c_ppage', tip: 'tt_ppage', num: 1, fmt: ppg}, {k: 'pn', label: 'c_npages', tip: 'tt_npages', num: 1, fmt: fi},
   {k: 'code', label: 'c_code', num: 1, fmt: v => v ? sz(v) : ''}, {k: 'const', label: 'c_const', num: 1, fmt: v => v ? sz(v) : ''},
   {k: 'other', label: 'c_other', num: 1, fmt: v => v ? sz(v) : ''},
   {k: 'why', label: 'c_why', cls: 'w small'}],
@@ -2484,6 +2519,7 @@ const renderSyms = sortable($('symtab'), [
   {k: 'name', label: 'c_symbol', cls: 'w', fmt: (v, r) => esc(v) + (r.aliases ? `<span class="pill" title="${esc(r.aliases)}">${esc(t('alias'))}</span>` : '')},
   {k: 'addr', label: 'c_addr', num: 1, cls: 'a', fmt: hx},
   {k: 'bytes', label: 'UNIT', num: 1, def: 1, fmt: (v, r) => (r.est ? '~' : '') + sz(v)},
+  {k: 'pp', label: 'c_ppage', tip: 'tt_ppage', num: 1, fmt: (v, r) => (r.est ? '~' : '') + ppg(v)}, {k: 'pn', label: 'c_npages', tip: 'tt_npages', num: 1, fmt: fi},
   {k: 'catl', label: 'c_cat', fmt: (v, r) => swatch(r.cat) + esc(v)},
   {k: 'type', label: 'c_type'}, {k: 'mod', label: 'c_module', cls: 'w'}],
   () => { const q = $('symq').value.toLowerCase(), app = $('symapp').checked;
@@ -2539,13 +2575,13 @@ function renderGroups() {
   const s = $('gmode'); s.innerHTML = GR.modes.map(m => `<option value="${m}"${m === GM ? ' selected' : ''}>${esc(t('gm_' + m))}</option>`).join('');
   $('gcolor').checked = gColor; $('gcolor').disabled = GM === 'cat';
   const G = GR.data[GM]; $('gcount').textContent = t('groups_count', fi(gAgg.length));
-  let h = `<tr><th>${t('c_group')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th><th class="n">${t('c_pused')}</th><th class="n">${t('c_nmods')}</th></tr>`;
+  let h = `<tr><th>${t('c_group')}</th><th class="n">${un()}</th><th class="n">${t('c_pflash')}</th><th class="n">${t('c_pused')}</th>${thPages()}<th class="n">${t('c_nmods')}</th></tr>`;
   gAgg.forEach((e, i) => { const open = gOpen.has(e.g), sw = groupColoring() ? swc(Math.min(i, 8)) : '';
     h += `<tr class="click" data-g="${e.g}"><td><span class="tw">${e.mods.size ? (open ? '▾' : '▸') : ''}</span>${sw}${esc(tx(G.labels[e.g]))}</td>
-      <td class="n">${sz(e.bytes)}</td><td class="n">${pct(e.bytes, T.flash)}</td><td class="n">${pct(e.bytes, T.used)}</td><td class="n">${e.mods.size || ''}</td></tr>`;
+      <td class="n">${sz(e.bytes)}</td><td class="n">${pct(e.bytes, T.flash)}</td><td class="n">${pct(e.bytes, T.used)}</td>${tdPages(e.bytes, e.ranges)}<td class="n">${e.mods.size || ''}</td></tr>`;
     if (open) [...e.mods.entries()].sort((a, b) => b[1].bytes - a[1].bytes).forEach(([mi, me]) => {
       h += `<tr class="click member" data-g="${e.g}" data-m="${mi}"><td class="w">${esc((modById[mi] || {}).name || '?')}</td>
-        <td class="n">${sz(me.bytes)}</td><td class="n">${pct(me.bytes, T.flash)}</td><td class="n">${pct(me.bytes, T.used)}</td><td></td></tr>`; });
+        <td class="n">${sz(me.bytes)}</td><td class="n">${pct(me.bytes, T.flash)}</td><td class="n">${pct(me.bytes, T.used)}</td>${tdPages(me.bytes, me.ranges)}<td></td></tr>`; });
   });
   $('grptab').innerHTML = h;
 }
@@ -2991,7 +3027,7 @@ def run_diff(args, rules):
 
 
 def main(argv=None):
-    global LANG
+    global LANG, PAGE
     ap = argparse.ArgumentParser(
         description="Mappa dettagliata dell'occupazione flash per dsPIC33/PIC24 da .map + .elf + .hex (XC16 / XC-DSC).")
     ap.add_argument("inputs", nargs="*", help="file .map, .elf, .hex in qualsiasi ordine, oppure la cartella del progetto")
@@ -3008,6 +3044,8 @@ def main(argv=None):
                          "stata contata come flash o esclusa perche' RAM / debug (ripetibile)")
     ap.add_argument("--groups", metavar="REGOLE.json",
                     help="file JSON con regole di raggruppamento personalizzate (vedi l'intestazione dello script)")
+    ap.add_argument("--page", type=lambda v: int(v, 0), default=0x800, metavar="UNITÀ_PC",
+                    help="dimensione della pagina di erase in unità PC (default 0x800 = 1024 istruzioni, dsPIC33C/E)")
     ap.add_argument("--top", type=int, default=15, help="righe nelle classifiche stampate a terminale (default 15)")
     ap.add_argument("--flash-end", type=lambda s: int(s, 0), default=0,
                     help="primo indirizzo PC oltre la flash; di norma ricavato dal .map (es. 0x2C000)")
@@ -3017,6 +3055,9 @@ def main(argv=None):
                     help="tratta come RAM una regione del .gld (ripetibile)")
     args = ap.parse_args(argv)
     LANG = args.lang
+    if args.page <= 0 or args.page % 2:
+        die("e_page")
+    PAGE = args.page
     for stream in (sys.stdout, sys.stderr):      # console Windows: niente errori sui caratteri non ASCII
         try:
             stream.reconfigure(errors="replace")
